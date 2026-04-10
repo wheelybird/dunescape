@@ -1,0 +1,6 @@
+build/
+.claude/
+.lock-waf_*
+screenshots.png
+screenshot_*.png
+icon_*.png

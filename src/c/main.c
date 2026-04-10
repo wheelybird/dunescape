@@ -1,0 +1,934 @@
+#include <pebble.h>
+
+// ============================================================
+// Dunescape - Saharan dune watchface
+// ============================================================
+
+// --- Debug: 1 = fast day cycle (1 sim-min/sec), 0 = real time ---
+#define DEBUG_FAST_FORWARD 0
+
+#define MAX_W 264
+#define MAX_STARS 80
+#define DEFAULT_LAT 25
+#define DEFAULT_LON -6
+#define PERSIST_KEY_LAT 0
+#define PERSIST_KEY_LON 1
+static int32_t s_lat = DEFAULT_LAT;
+static int32_t s_lon = DEFAULT_LON; // degrees east, -180..180
+static int32_t s_lon_correction = 0; // minutes offset for solar time
+
+// --- Settings ---
+#define BT_VIBRATE true
+
+// --- Feature flags ---
+// Set to 1 to enable, 0 to disable. Use PBL_IF_COLOR_ELSE or
+// PBL_IF_BW_ELSE to target specific devices.
+#define FEAT_SUN_DISC     1
+#define FEAT_MOON_DISC    1
+#define FEAT_HORIZON_GLOW PBL_IF_COLOR_ELSE(1, 0)
+
+// Fast sand rendering: precomputes trig per column and skips per-pixel
+// np_sin in the shadow calculation, using a linear approximation instead.
+// Reduces render time significantly at the cost of very slightly less
+// accurate shadow ripples. Set to 0 for full-quality rendering.
+#define FEAT_FAST_SAND 1
+
+// Sun/moon disc sizing
+#define DISC_RADIUS_BASE 6
+// Moon phase offset is now computed dynamically from the real lunar cycle
+
+// --- Trig (int64_t intermediates) ---
+
+static int32_t fp_sin(int32_t deg_k) {
+  int32_t a = (int32_t)((int64_t)deg_k * TRIG_MAX_ANGLE / 360000);
+  return (int32_t)((int64_t)sin_lookup(a) * 1000 / TRIG_MAX_RATIO);
+}
+
+static int32_t fp_cos(int32_t deg_k) {
+  int32_t a = (int32_t)((int64_t)deg_k * TRIG_MAX_ANGLE / 360000);
+  return (int32_t)((int64_t)cos_lookup(a) * 1000 / TRIG_MAX_RATIO);
+}
+
+static int32_t fp_asin(int32_t x) {
+  if (x < -1000) x = -1000;
+  if (x > 1000) x = 1000;
+  if (x < 0) return -fp_asin(-x);
+  int32_t target = (int32_t)((int64_t)x * TRIG_MAX_RATIO / 1000);
+  int32_t lo = 0, hi = TRIG_MAX_ANGLE / 4;
+  for (int i = 0; i < 16; i++) {
+    int32_t mid = (lo + hi) / 2;
+    if (sin_lookup(mid) < target) lo = mid; else hi = mid;
+  }
+  return (int32_t)((int64_t)(lo + hi) / 2 * 360000 / TRIG_MAX_ANGLE);
+}
+
+static int32_t np_sin(int32_t rad_k) {
+  return fp_sin((int32_t)((int64_t)rad_k * 180000 / 3142));
+}
+static int32_t np_cos(int32_t rad_k) {
+  return fp_cos((int32_t)((int64_t)rad_k * 180000 / 3142));
+}
+
+static int32_t clamp32(int32_t v, int32_t lo, int32_t hi) {
+  return (v < lo) ? lo : (v > hi) ? hi : v;
+}
+
+// --- Globals ---
+static Window *s_window;
+static Layer *s_canvas;
+static struct tm s_time;
+static int s_day_minute;
+static int s_day_of_year;
+static uint32_t s_total_minutes;
+static bool s_bt_connected;
+static int s_battery_pct;
+static int32_t s_moon_illum; // 0 = new moon, 1000 = full moon
+
+#if DEBUG_FAST_FORWARD
+static int s_sim_minute;
+#endif
+
+static int16_t s_star_x[MAX_STARS];
+static int16_t s_star_y[MAX_STARS];
+static uint8_t s_star_type[MAX_STARS];
+static int s_nstars;
+
+static int16_t s_ridge[MAX_W];
+static int16_t s_ridge_slope[MAX_W];
+
+// --- Dither ---
+static const int8_t BAYER[4][4] = {
+  {-24,  8,-16, 16},
+  { 24, -8, 32,  0},
+  {-12, 20, -4, 28},
+  { 36,-20, 12,-28}
+};
+
+static uint8_t dq(int val, int dither) {
+  int v = val + dither;
+  if (v < 43)  return 0x00;
+  if (v < 128) return 0x55;
+  if (v < 213) return 0xAA;
+  return 0xFF;
+}
+
+static GColor dgc(int r, int g, int b, int px, int py) {
+#if defined(PBL_COLOR)
+  int d = BAYER[py & 3][px & 3];
+  return GColorFromRGB(dq(r, d), dq(g, d), dq(b, d));
+#else
+  int lum = (r * 3 + g * 6 + b) / 10;
+  int d = BAYER[py & 3][px & 3] * 2;
+  return (lum + d > 128) ? GColorWhite : GColorBlack;
+#endif
+}
+
+// --- Longitude correction ---
+// Compute offset in minutes between configured longitude's solar time
+// and the local clock. Solar noon at longitude L occurs at UTC 12:00 - L*4min.
+// Local clock = UTC + tz_offset. So correction = L*4 - tz_offset.
+static void update_lon_correction(void) {
+  time_t now = time(NULL);
+  struct tm utc_tm, loc_tm;
+  utc_tm = *gmtime(&now);
+  loc_tm = *localtime(&now);
+  int32_t tz_offset = (loc_tm.tm_hour - utc_tm.tm_hour) * 60
+                    + (loc_tm.tm_min - utc_tm.tm_min);
+  // Handle day boundary
+  if (tz_offset > 720) tz_offset -= 1440;
+  if (tz_offset < -720) tz_offset += 1440;
+  s_lon_correction = s_lon * 4 - tz_offset;
+}
+
+// --- Sun model ---
+static int32_t sun_altitude(int minute, int doy) {
+  int32_t day_ang = (int32_t)((int64_t)360000 * (doy - 81) / 365);
+  int32_t decl = (int32_t)((int64_t)23450 * fp_sin(day_ang) / 1000);
+  int32_t ha = (minute - 720 + s_lon_correction) * 250;
+  int32_t sin_alt = (int32_t)(
+    (int64_t)fp_sin(s_lat * 1000) * fp_sin(decl) / 1000 +
+    (int64_t)fp_cos(s_lat * 1000) * fp_cos(decl) / 1000 * fp_cos(ha) / 1000
+  );
+  return fp_asin(clamp32(sin_alt, -1000, 1000));
+}
+
+static int32_t sun_x_world(int minute) {
+  int32_t ha = (minute - 720 + s_lon_correction) * 250;
+  return 5000 + (int32_t)((int64_t)5500 * fp_sin(ha) / 1000);
+}
+
+// --- Moon phase ---
+// Returns millidays into the lunar cycle (0 = new moon, ~14765 = full moon)
+static int32_t compute_moon_phase(struct tm *t) {
+  int y = t->tm_year + 1900;
+  int m = t->tm_mon + 1;
+  int d = t->tm_mday;
+  // Julian Day Number (integer formula)
+  int a = (14 - m) / 12;
+  int adj_y = y + 4800 - a;
+  int adj_m = m + 12 * a - 3;
+  int jdn = d + (153 * adj_m + 2) / 5 + 365 * adj_y
+            + adj_y / 4 - adj_y / 100 + adj_y / 400 - 32045;
+  // Days since reference new moon (Jan 6, 2000 = JDN 2451551)
+  int32_t days_since = jdn - 2451551;
+  // Synodic period: 29.531 days = 29531 millidays
+  int32_t millidays = days_since * 1000;
+  int32_t phase_md = millidays % 29531;
+  if (phase_md < 0) phase_md += 29531;
+  return phase_md;
+}
+
+// --- Disc screen position ---
+static int disc_screen_x(int32_t world_x, int W) {
+  return (int)(world_x * W / 10000);
+}
+
+static int disc_screen_y(int32_t alt_mdeg, int horizon_y, int H) {
+  int sky_height = horizon_y;
+  int y = horizon_y - (int)((int64_t)alt_mdeg * sky_height / 90000);
+  return clamp32(y, 0, H - 1);
+}
+
+// --- Colour ---
+typedef struct { int16_t r, g, b; } Col;
+
+static Col col_lerp(Col a, Col b, int32_t f) {
+  f = clamp32(f, 0, 1000);
+  return (Col){
+    (int16_t)(a.r + (b.r - a.r) * f / 1000),
+    (int16_t)(a.g + (b.g - a.g) * f / 1000),
+    (int16_t)(a.b + (b.b - a.b) * f / 1000)
+  };
+}
+
+// --- Palette ---
+typedef struct { Col sky_top, sky_bot, sand_dk, sand_lt; } Pal;
+
+static Pal get_pal(int32_t alt) {
+  // Night sky and sand brightness varies with moon phase
+  int32_t mi = s_moon_illum;
+  Col NT = {(int16_t)(0 + mi * 8 / 1000),
+            (int16_t)(0 + mi * 8 / 1000),
+            (int16_t)(20 + mi * 15 / 1000)};
+  Col NB = {(int16_t)(10 + mi * 10 / 1000),
+            (int16_t)(10 + mi * 10 / 1000),
+            (int16_t)(40 + mi * 15 / 1000)};
+  Col ND = {(int16_t)(50 + mi * 50 / 1000),
+            (int16_t)(55 + mi * 50 / 1000),
+            (int16_t)(65 + mi * 50 / 1000)};
+  Col NL = {(int16_t)(100 + mi * 60 / 1000),
+            (int16_t)(105 + mi * 60 / 1000),
+            (int16_t)(120 + mi * 60 / 1000)};
+  Col ST = {60,20,60},   SB = {255,120,60};
+  Col SD = {120,90,20},  SL = {255,210,110};
+  Col DT = {30,100,200}, DB = {150,210,255};
+  Col DD = {190,170,60}, DL = {255,245,170};
+
+  if (alt < -12000)
+    return (Pal){NT, NB, ND, NL};
+  if (alt < 2000) {
+    int32_t f = (alt + 12000) * 1000 / 14000;
+    return (Pal){col_lerp(NT,ST,f), col_lerp(NB,SB,f),
+                 col_lerp(ND,SD,f), col_lerp(NL,SL,f)};
+  }
+  if (alt < 15000) {
+    int32_t f = (alt - 2000) * 1000 / 13000;
+    return (Pal){col_lerp(ST,DT,f), col_lerp(SB,DB,f),
+                 col_lerp(SD,DD,f), col_lerp(SL,DL,f)};
+  }
+  return (Pal){DT, DB, DD, DL};
+}
+
+static const Col STARCOL[] = {
+  {230,240,255},{255,250,240},{255,245,230},{255,235,220},
+  {255,225,225},{255,240,245},{235,255,240},{245,240,255}
+};
+
+// --- Stars ---
+static void init_stars(int w, int h) {
+  uint32_t rs = 99887766;
+  s_nstars = 0;
+  int n = w * h * 6 / 10000;
+  if (n > MAX_STARS) n = MAX_STARS;
+  for (int i = 0; i < n; i++) {
+    rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
+    s_star_x[i] = rs % w;
+    rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
+    s_star_y[i] = rs % (h * 2 / 3);
+    rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
+    s_star_type[i] = rs % 8;
+    s_nstars++;
+  }
+}
+
+// --- Ridge ---
+static void compute_ridge(int W, int H) {
+  int32_t tm = (int32_t)s_total_minutes;
+  for (int px = 0; px < W; px++) {
+    int32_t wx = (int32_t)px * 10000 / W;
+    int32_t arg1 = (wx * 400 - tm * 20400) / 1000;
+    int32_t arg2 = (wx * 900 + tm * 10200) / 1000;
+    int32_t ry = 6800 + 800 * np_sin(arg1) / 1000 + 400 * np_cos(arg2) / 1000;
+    s_ridge[px] = (int16_t)(ry * H / 10000);
+  }
+  for (int px = 1; px < W - 1; px++)
+    s_ridge_slope[px] = (s_ridge[px + 1] - s_ridge[px - 1]) / 2;
+  s_ridge_slope[0] = s_ridge[1] - s_ridge[0];
+  s_ridge_slope[W - 1] = s_ridge[W - 1] - s_ridge[W - 2];
+}
+
+// --- Render ---
+static void canvas_update(Layer *layer, GContext *ctx) {
+  GRect bounds = layer_get_bounds(layer);
+  int W = bounds.size.w;
+  int H = bounds.size.h;
+
+  if (W > MAX_W) W = MAX_W;
+
+#if DEBUG_FAST_FORWARD
+  int minute = s_sim_minute % 1440;
+#else
+  int minute = s_day_minute;
+#endif
+
+  int32_t alt = sun_altitude(minute, s_day_of_year);
+
+  // Compute moon illumination from real lunar cycle
+  int32_t phase_md = compute_moon_phase(&s_time);
+  int32_t dist_from_full = phase_md - 14765;
+  if (dist_from_full < 0) dist_from_full = -dist_from_full;
+  if (dist_from_full > 14765) dist_from_full = 29531 - dist_from_full;
+  s_moon_illum = 1000 - dist_from_full * 1000 / 14765;
+  int32_t sx_w = sun_x_world(minute);
+  Pal pal = get_pal(alt);
+  compute_ridge(W, H);
+
+  // Shadow/slope intensity: peaks near horizon for dramatic low-angle
+  // shadows at sunrise/sunset, moderate at midday (overhead), dim at night.
+  // Night brightness varies with moon phase (new moon=dark, full moon=moonlit).
+  int32_t light_mod;
+  if (alt < -12000) {
+    light_mod = 100 + s_moon_illum * 400 / 1000;
+  } else if (alt < 0) {
+    int32_t night_floor = 100 + s_moon_illum * 400 / 1000;
+    light_mod = night_floor + (alt + 12000) * (3000 - night_floor) / 12000;
+  } else if (alt < 15000)
+    light_mod = 3000 - alt * 2000 / 15000;
+  else
+    light_mod = 1000;
+
+  // Low battery indicator: when battery <= 20%, render the scene in flat
+  // colours with no dithering -- solid sky and solid dunes, as if the
+  // landscape is losing power. Also much cheaper to render.
+  bool low_batt = (s_battery_pct <= 20);
+
+  // Average ridge height (horizon reference for discs)
+  int32_t ridge_sum = 0;
+  for (int px = 0; px < W; px++) ridge_sum += s_ridge[px];
+  int avg_ridge = (int)(ridge_sum / W);
+
+  // --- Sky ---
+  int max_ridge = 0;
+  for (int px = 0; px < W; px++)
+    if (s_ridge[px] > max_ridge) max_ridge = s_ridge[px];
+  if (max_ridge > H) max_ridge = H;
+
+#if FEAT_HORIZON_GLOW
+  int32_t glow_strength = 0;
+  Col glow_col = {0, 0, 0};
+  {
+    int32_t abs_alt = (alt < 0) ? -alt : alt;
+    if (abs_alt < 8000) {
+      glow_strength = clamp32((8000 - abs_alt) * 1000 / 8000, 0, 1000);
+      if (alt < 0)
+        glow_col = (Col){255, 80, 30};
+      else if (alt < 3000) {
+        int32_t f = alt * 1000 / 3000;
+        glow_col = col_lerp((Col){255, 90, 40}, (Col){255, 180, 80}, f);
+      } else {
+        int32_t f = (alt - 3000) * 1000 / 5000;
+        glow_col = col_lerp((Col){255, 180, 80}, (Col){200, 190, 150}, f);
+      }
+    }
+  }
+#endif
+
+  if (low_batt) {
+    // Flat sky: single colour, no gradient, no dithering.
+    // Use the midpoint of the sky gradient.
+    Col flat_sky = col_lerp(pal.sky_top, pal.sky_bot, 500);
+#if defined(PBL_COLOR)
+    graphics_context_set_fill_color(ctx,
+      GColorFromRGB(dq(flat_sky.r, 0), dq(flat_sky.g, 0), dq(flat_sky.b, 0)));
+#else
+    graphics_context_set_fill_color(ctx, GColorBlack);
+#endif
+    graphics_fill_rect(ctx, GRect(0, 0, W, max_ridge), 0, GCornerNone);
+  } else {
+    for (int py = 0; py < max_ridge; py++) {
+      int32_t f = (int32_t)py * 1000 / H;
+      Col sky = col_lerp(pal.sky_top, pal.sky_bot, f);
+
+#if FEAT_HORIZON_GLOW
+      if (glow_strength > 0) {
+        int dist_to_horizon = avg_ridge - py;
+        if (dist_to_horizon >= 0 && dist_to_horizon < H / 3) {
+          int32_t proximity = 1000 - (int32_t)dist_to_horizon * 1000 / (H / 3);
+          int32_t blend = glow_strength * proximity / 1000;
+          blend = blend * 400 / 1000;
+          sky = col_lerp(sky, glow_col, blend);
+        }
+      }
+#endif
+
+      GColor prev = dgc(sky.r, sky.g, sky.b, 0, py);
+      int rs = 0;
+      for (int px = 1; px <= W; px++) {
+        GColor cur;
+        if (px < W) cur = dgc(sky.r, sky.g, sky.b, px, py);
+        else cur.argb = ~prev.argb;
+        if (cur.argb != prev.argb) {
+          graphics_context_set_fill_color(ctx, prev);
+          graphics_fill_rect(ctx, GRect(rs, py, px - rs, 1), 0, GCornerNone);
+          prev = cur; rs = px;
+        }
+      }
+    }
+  }
+
+  // --- Sun disc ---
+#if FEAT_SUN_DISC
+  if (alt > -3000) {
+    int sun_sx = disc_screen_x(sx_w, W);
+    int sun_sy = disc_screen_y(alt, avg_ridge, H);
+    int rad = DISC_RADIUS_BASE + W / 80;
+
+    int ridge_at_sun = (sun_sx >= 0 && sun_sx < W) ? s_ridge[sun_sx] : avg_ridge;
+    if (sun_sy < ridge_at_sun) {
+      Col sun_col;
+      if (alt > 10000)
+        sun_col = (Col){255, 252, 220};
+      else if (alt > 3000) {
+        int32_t f = (alt - 3000) * 1000 / 7000;
+        sun_col = col_lerp((Col){255, 220, 140}, (Col){255, 252, 220}, f);
+      } else if (alt > 0) {
+        int32_t f = alt * 1000 / 3000;
+        sun_col = col_lerp((Col){255, 180, 80}, (Col){255, 210, 80}, f);
+      } else {
+        int32_t f = clamp32((alt + 3000) * 1000 / 3000, 0, 1000);
+        sun_col = col_lerp((Col){255, 100, 40}, (Col){255, 180, 80}, f);
+      }
+
+      int32_t disc_alpha = (alt < 2000)
+        ? clamp32((alt + 3000) * 1000 / 5000, 0, 1000) : 1000;
+
+      int rad_sq = rad * rad;
+      for (int dy = -rad; dy <= rad; dy++) {
+        for (int dx = -rad; dx <= rad; dx++) {
+          int32_t dist_sq = dx * dx + dy * dy;
+          if (dist_sq <= rad_sq) {
+            int px = sun_sx + dx;
+            int py = sun_sy + dy;
+            if (px >= 0 && px < W && py >= 0 && py < H && py < s_ridge[px]) {
+              int32_t edge_f = clamp32((rad_sq - dist_sq) * 1000 / (rad_sq / 3 + 1), 0, 1000);
+              int32_t final_alpha = disc_alpha * edge_f / 1000;
+              int32_t sky_f = (int32_t)py * 1000 / H;
+              Col sky_here = col_lerp(pal.sky_top, pal.sky_bot, sky_f);
+              Col blended = col_lerp(sky_here, sun_col, final_alpha);
+              graphics_context_set_stroke_color(ctx, dgc(blended.r, blended.g, blended.b, px, py));
+              graphics_draw_pixel(ctx, GPoint(px, py));
+            }
+          }
+        }
+      }
+    }
+  }
+#endif
+
+  // --- Moon disc ---
+#if FEAT_MOON_DISC
+  if (alt < 5000) {
+    int32_t moon_ha_x = 10000 - sx_w;
+    int32_t moon_alt = -alt;
+    if (moon_alt > -3000) {
+      int moon_sx = disc_screen_x(moon_ha_x, W);
+      int moon_sy = disc_screen_y(moon_alt, avg_ridge, H);
+      int rad = DISC_RADIUS_BASE + W / 100;
+
+      int ridge_at_moon = (moon_sx >= 0 && moon_sx < W) ? s_ridge[moon_sx] : avg_ridge;
+      if (moon_sy < ridge_at_moon) {
+        int32_t moon_vis = clamp32((5000 - alt) * 1000 / 10000, 0, 1000);
+        if (moon_alt < 2000)
+          moon_vis = moon_vis * clamp32((moon_alt + 3000) * 1000 / 5000, 0, 1000) / 1000;
+
+        if (moon_vis > 100) {
+          Col moon_col = {220, 225, 240};
+          // Waxing (0..14765): right side lit => phase_dir = -1
+          // Waning (14765..29531): left side lit => phase_dir = 1
+          int phase_dir = (phase_md < 14765) ? -1 : 1;
+          // phase_offset: 0 at full moon (complete disc), rad+1 at new (invisible)
+          int phase_offset = (int)((int64_t)(1000 - s_moon_illum) * (rad + 1) / 1000);
+          int rad_sq = rad * rad;
+
+          for (int dy = -rad; dy <= rad; dy++) {
+            for (int dx = -rad; dx <= rad; dx++) {
+              int32_t dist_sq = dx * dx + dy * dy;
+              if (dist_sq <= rad_sq) {
+                int px = moon_sx + dx;
+                int py = moon_sy + dy;
+                if (px >= 0 && px < W && py >= 0 && py < H && py < s_ridge[px]) {
+                  int sdx = dx - phase_dir * phase_offset;
+                  if (sdx * sdx + dy * dy <= rad_sq)
+                    continue;
+
+                  int32_t edge_f = clamp32((rad_sq - dist_sq) * 1000 / (rad_sq / 3 + 1), 0, 1000);
+                  int32_t final_alpha = moon_vis * edge_f / 1000;
+                  int32_t sky_f = (int32_t)py * 1000 / H;
+                  Col sky_here = col_lerp(pal.sky_top, pal.sky_bot, sky_f);
+                  Col blended = col_lerp(sky_here, moon_col, final_alpha);
+                  graphics_context_set_stroke_color(ctx, dgc(blended.r, blended.g, blended.b, px, py));
+                  graphics_draw_pixel(ctx, GPoint(px, py));
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+#endif
+
+  // --- Sand ---
+  int min_ridge = H;
+  for (int px = 0; px < W; px++)
+    if (s_ridge[px] < min_ridge) min_ridge = s_ridge[px];
+  if (min_ridge < 0) min_ridge = 0;
+
+  if (low_batt) {
+    // Flat sand: single colour per row, no per-pixel shading or dithering.
+    // Midpoint of the sand palette for a washed-out look.
+    Col flat_sand = col_lerp(pal.sand_dk, pal.sand_lt, 600);
+#if defined(PBL_COLOR)
+    GColor sand_gc = GColorFromRGB(dq(flat_sand.r, 0), dq(flat_sand.g, 0), dq(flat_sand.b, 0));
+#else
+    GColor sand_gc = GColorWhite;
+#endif
+    for (int py = min_ridge; py < H; py++) {
+      for (int px = 0; px < W; px++) {
+        if (py >= s_ridge[px]) {
+          // Draw a horizontal run from px to end of contiguous sand
+          int run_start = px;
+          while (px < W - 1 && py >= s_ridge[px + 1]) px++;
+          graphics_context_set_fill_color(ctx, sand_gc);
+          graphics_fill_rect(ctx, GRect(run_start, py, px - run_start + 1, 1), 0, GCornerNone);
+        }
+      }
+    }
+  } else {
+
+#if FEAT_FAST_SAND
+  // Precompute per-column values to avoid trig in the inner loop
+  static int16_t col_wx[MAX_W];       // world x (0-10000)
+  static int16_t col_warp_sin[MAX_W]; // np_sin(wx * 250 / 1000)
+  static int16_t col_base_sin[MAX_W]; // np_sin(wx - sx_w) for shadow base
+  static int16_t col_base_cos[MAX_W]; // np_cos(wx - sx_w) for shadow delta
+  for (int px = 0; px < W; px++) {
+    int32_t wx = (int32_t)px * 10000 / W;
+    col_wx[px] = (int16_t)wx;
+    col_warp_sin[px] = (int16_t)(np_sin(wx * 250 / 1000));
+    // Base shadow at this column (depth=0 approximation)
+    col_base_sin[px] = (int16_t)(np_sin(wx - sx_w));
+    col_base_cos[px] = (int16_t)(np_cos(wx - sx_w));
+  }
+
+  for (int py = min_ridge; py < H; py++) {
+    int32_t wy = (int32_t)py * 10000 / H;
+    for (int px = 0; px < W; px++) {
+      int rpx = s_ridge[px];
+      if (py < rpx) continue;
+
+      int32_t wx = col_wx[px];
+      int32_t depth = wy - (int32_t)rpx * 10000 / H;
+
+      // Warped x offset: depth * 0.6 * sin(wx * 0.25)
+      int32_t warp_offset = (int32_t)((int64_t)depth * 600 / 1000 * col_warp_sin[px] / 1000);
+
+      // Shadow: approximate np_sin(warped_x - sx_w) using Taylor-ish expansion
+      // around the base column value. warped_x = wx + warp_offset, so
+      // sin(warped_x - sx_w) ~= sin(wx - sx_w) + cos(wx - sx_w) * warp_offset/10000
+      int32_t approx_sin = col_base_sin[px]
+        + (int32_t)((int64_t)col_base_cos[px] * warp_offset / 10000);
+      int32_t shadow = (int32_t)((int64_t)approx_sin * 40 * light_mod / 1000000);
+      int32_t sand_val = 190 + depth * 8 / 1000 + shadow;
+
+      int32_t sign_sx = (wx > sx_w) ? 1 : -1;
+      int32_t slip = (int32_t)((int64_t)s_ridge_slope[px] * sign_sx * 55 * light_mod / 100000);
+      if (slip > 0) sand_val -= slip;
+
+      int32_t haze = depth * 5 / 1000;
+      if (haze > 20) haze = 20;
+      sand_val += haze;
+
+#if defined(PBL_BW)
+      int sv = clamp32(sand_val, 130, 255);
+      int remapped = 50 + (sv - 130) * 180 / 125;
+      if (depth < 1500) {
+        int ridge_darken = (1500 - (int)depth) * 40 / 1500;
+        remapped -= ridge_darken;
+      }
+      remapped = clamp32(remapped, 30, 230);
+      graphics_context_set_stroke_color(ctx, dgc(remapped, remapped, remapped, px, py));
+#else
+      int sv = clamp32(sand_val, 130, 255);
+      Col sand = col_lerp(pal.sand_dk, pal.sand_lt, (sv - 128) * 1000 / 127);
+      graphics_context_set_stroke_color(ctx, dgc(sand.r, sand.g, sand.b, px, py));
+#endif
+      graphics_draw_pixel(ctx, GPoint(px, py));
+    }
+  }
+
+#else
+  // Full-quality sand rendering (original per-pixel trig)
+  for (int py = min_ridge; py < H; py++) {
+    int32_t wy = (int32_t)py * 10000 / H;
+    for (int px = 0; px < W; px++) {
+      int rpx = s_ridge[px];
+      if (py < rpx) continue;
+
+      int32_t wx = (int32_t)px * 10000 / W;
+      int32_t depth = wy - (int32_t)rpx * 10000 / H;
+
+      int32_t warp_arg = wx * 250 / 1000;
+      int32_t warped_x = wx + (int32_t)((int64_t)depth * 600 / 1000 * np_sin(warp_arg) / 1000);
+
+      int32_t shadow = (int32_t)((int64_t)np_sin(warped_x - sx_w) * 40 * light_mod / 1000000);
+      int32_t sand_val = 190 + depth * 8 / 1000 + shadow;
+
+      int32_t sign_sx = (wx > sx_w) ? 1 : -1;
+      int32_t slip = (int32_t)((int64_t)s_ridge_slope[px] * sign_sx * 55 * light_mod / 100000);
+      if (slip > 0) sand_val -= slip;
+
+      int32_t haze = depth * 5 / 1000;
+      if (haze > 20) haze = 20;
+      sand_val += haze;
+
+#if defined(PBL_BW)
+      int sv = clamp32(sand_val, 130, 255);
+      int remapped = 50 + (sv - 130) * 180 / 125;
+      if (depth < 1500) {
+        int ridge_darken = (1500 - (int)depth) * 40 / 1500;
+        remapped -= ridge_darken;
+      }
+      remapped = clamp32(remapped, 30, 230);
+      graphics_context_set_stroke_color(ctx, dgc(remapped, remapped, remapped, px, py));
+#else
+      int sv = clamp32(sand_val, 130, 255);
+      Col sand = col_lerp(pal.sand_dk, pal.sand_lt, (sv - 128) * 1000 / 127);
+      graphics_context_set_stroke_color(ctx, dgc(sand.r, sand.g, sand.b, px, py));
+#endif
+      graphics_draw_pixel(ctx, GPoint(px, py));
+    }
+  }
+#endif
+  } // end if (low_batt) else
+
+  // --- Ridge outline (B&W only) ---
+#if defined(PBL_BW)
+  graphics_context_set_stroke_color(ctx, GColorBlack);
+  for (int px = 0; px < W - 1; px++) {
+    int y0 = s_ridge[px];
+    int y1 = s_ridge[px + 1];
+    if (y0 >= 0 && y0 < H && y1 >= 0 && y1 < H) {
+      if (y0 == y1) {
+        graphics_draw_pixel(ctx, GPoint(px, y0));
+      } else {
+        int ylo = (y0 < y1) ? y0 : y1;
+        int yhi = (y0 < y1) ? y1 : y0;
+        for (int y = ylo; y <= yhi; y++)
+          graphics_draw_pixel(ctx, GPoint(px, y));
+      }
+    }
+  }
+#endif
+
+  // --- Stars ---
+  int32_t star_vis = (alt < 5000) ? clamp32((5000 - alt) * 1000 / 15000, 0, 1000) : 0;
+  if (star_vis > 0) {
+    int scroll = (int)(s_total_minutes / 4) % W;
+    for (int i = 0; i < s_nstars; i++) {
+      int sx = (s_star_x[i] + scroll) % W;
+      int sy = s_star_y[i];
+      if (sy >= 0 && sy < H && sx >= 0 && sx < W && sy < s_ridge[sx]) {
+        uint32_t th = (uint32_t)(i * 7919 + s_total_minutes * 3);
+        int flicker = 850 + (int)(((th * 2654435761u) >> 24) % 150);
+        Col sc = STARCOL[s_star_type[i]];
+#if defined(PBL_COLOR)
+        int sr = clamp32(sc.r * star_vis / 1000 * flicker / 1000, 0, 255);
+        int sg = clamp32(sc.g * star_vis / 1000 * flicker / 1000, 0, 255);
+        int sb = clamp32(sc.b * star_vis / 1000 * flicker / 1000, 0, 255);
+        uint8_t qr = (sr < 85) ? 0x55 : (sr < 170) ? 0xAA : 0xFF;
+        uint8_t qg = (sg < 85) ? 0x55 : (sg < 170) ? 0xAA : 0xFF;
+        uint8_t qb = (sb < 85) ? 0x55 : (sb < 170) ? 0xAA : 0xFF;
+        graphics_context_set_stroke_color(ctx, GColorFromRGB(qr, qg, qb));
+#else
+        (void)flicker; (void)sc;
+        graphics_context_set_stroke_color(ctx, GColorWhite);
+#endif
+        graphics_draw_pixel(ctx, GPoint(sx, sy));
+      }
+    }
+  }
+
+  // --- Text colours ---
+  // Bright yellow by day, light grey at night. The 8-direction dark
+  // outline provides contrast against any background.
+#if defined(PBL_COLOR)
+  Col tc = (alt < -5000) ? (Col){220, 220, 230} : (Col){255, 240, 120};
+  GColor text_col = dgc(tc.r, tc.g, tc.b, 0, 0);
+  GColor shadow_col = GColorBlack;
+#else
+  GColor text_col = GColorWhite;
+  GColor shadow_col = GColorBlack;
+#endif
+
+  // Offsets for text shadow (8-direction outline for readability)
+  static const int shd_dx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
+  static const int shd_dy[] = {-1,-1,-1,  0, 0,  1, 1, 1};
+  static const int shd_n = 8;
+
+  // --- Time ---
+  static char tbuf[10];
+#if DEBUG_FAST_FORWARD
+  snprintf(tbuf, sizeof(tbuf), "%02d:%02d", minute / 60, minute % 60);
+#else
+  if (clock_is_24h_style()) {
+    strftime(tbuf, sizeof(tbuf), "%H:%M", &s_time);
+  } else {
+    strftime(tbuf, sizeof(tbuf), "%I:%M", &s_time);
+    // Strip leading zero (shift string left if first char is '0')
+    if (tbuf[0] == '0') {
+      for (int i = 0; tbuf[i]; i++) tbuf[i] = tbuf[i + 1];
+    }
+  }
+#endif
+
+  GFont font = fonts_get_system_font(FONT_KEY_BITHAM_42_LIGHT);
+  int ty = PBL_IF_ROUND_ELSE(20, 6);
+  GRect time_rect = GRect(0, ty, W, 50);
+
+  graphics_context_set_text_color(ctx, shadow_col);
+  for (int si = 0; si < shd_n; si++) {
+    graphics_draw_text(ctx, tbuf, font,
+      GRect(time_rect.origin.x + shd_dx[si], time_rect.origin.y + shd_dy[si],
+            time_rect.size.w, time_rect.size.h),
+      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
+  graphics_context_set_text_color(ctx, text_col);
+  graphics_draw_text(ctx, tbuf, font, time_rect,
+    GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+
+  int info_y = ty + 44;
+
+  // AM/PM indicator for 12h mode (inline with time)
+#if !DEBUG_FAST_FORWARD
+  if (!clock_is_24h_style()) {
+    static char ampmbuf[3];
+    strftime(ampmbuf, sizeof(ampmbuf), "%p", &s_time);
+    GFont ampm_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+    GRect ampm_rect = GRect(W / 2 + 42, ty + 32, 30, 16);
+
+    graphics_context_set_text_color(ctx, shadow_col);
+    for (int si = 0; si < shd_n; si++) {
+      graphics_draw_text(ctx, ampmbuf, ampm_font,
+        GRect(ampm_rect.origin.x + shd_dx[si], ampm_rect.origin.y + shd_dy[si],
+              ampm_rect.size.w, ampm_rect.size.h),
+        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    }
+    graphics_context_set_text_color(ctx, text_col);
+    graphics_draw_text(ctx, ampmbuf, ampm_font, ampm_rect,
+      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  }
+#endif
+
+  // Date
+#if !DEBUG_FAST_FORWARD
+  {
+    static char dbuf[16];
+    strftime(dbuf, sizeof(dbuf), "%a %e %b", &s_time);
+    GFont date_font = fonts_get_system_font(FONT_KEY_ROBOTO_CONDENSED_21);
+    GRect date_rect = GRect(0, info_y, W, 28);
+
+    graphics_context_set_text_color(ctx, shadow_col);
+    for (int si = 0; si < shd_n; si++) {
+      graphics_draw_text(ctx, dbuf, date_font,
+        GRect(date_rect.origin.x + shd_dx[si], date_rect.origin.y + shd_dy[si],
+              date_rect.size.w, date_rect.size.h),
+        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    }
+    graphics_context_set_text_color(ctx, text_col);
+    graphics_draw_text(ctx, dbuf, date_font, date_rect,
+      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
+#endif
+
+  // --- Bluetooth disconnect indicator ---
+  // Small empty circle on the dune. Square displays: bottom-right.
+  // Round displays: bottom-centre.
+  if (!s_bt_connected) {
+    int bt_rad = 4;
+    int bt_cx = PBL_IF_ROUND_ELSE(W / 2, W - 14);
+    int bt_cy = H - 10;
+
+#if defined(PBL_COLOR)
+    // Deep blue filled circle
+    graphics_context_set_fill_color(ctx, GColorFromRGB(0x00, 0x40, 0xAA));
+    graphics_fill_circle(ctx, GPoint(bt_cx, bt_cy), bt_rad);
+    graphics_context_set_stroke_color(ctx, GColorFromRGB(0x00, 0x40, 0xAA));
+#else
+    // Black filled circle as background, then white circle outline on top
+    graphics_context_set_fill_color(ctx, GColorBlack);
+    graphics_fill_circle(ctx, GPoint(bt_cx, bt_cy), bt_rad + 1);
+    graphics_context_set_stroke_color(ctx, GColorWhite);
+#endif
+    graphics_draw_circle(ctx, GPoint(bt_cx, bt_cy), bt_rad);
+  }
+}
+
+// --- Bluetooth ---
+static void bt_handler(bool connected) {
+  s_bt_connected = connected;
+  if (!connected && BT_VIBRATE) {
+    if (!quiet_time_is_active()) {
+      vibes_double_pulse();
+    }
+  }
+  layer_mark_dirty(s_canvas);
+}
+
+// --- Battery ---
+static void battery_handler(BatteryChargeState state) {
+  s_battery_pct = state.charge_percent;
+  layer_mark_dirty(s_canvas);
+}
+
+// --- Tick ---
+static void tick_handler(struct tm *tick_time, TimeUnits units) {
+  s_time = *tick_time;
+  s_day_of_year = tick_time->tm_yday;
+
+#if DEBUG_FAST_FORWARD
+  s_sim_minute++;
+  if (s_sim_minute >= 1440) s_sim_minute -= 1440;
+  s_day_minute = s_sim_minute;
+#else
+  s_day_minute = tick_time->tm_hour * 60 + tick_time->tm_min;
+#endif
+
+  s_total_minutes++;
+  layer_mark_dirty(s_canvas);
+}
+
+// --- Window ---
+static void window_load(Window *window) {
+  Layer *root = window_get_root_layer(window);
+  GRect bounds = layer_get_bounds(root);
+  init_stars(bounds.size.w, bounds.size.h);
+  s_canvas = layer_create(bounds);
+  layer_set_update_proc(s_canvas, canvas_update);
+  layer_add_child(root, s_canvas);
+}
+
+static void window_unload(Window *window) {
+  layer_destroy(s_canvas);
+}
+
+// --- AppMessage ---
+extern uint32_t MESSAGE_KEY_LAT;
+extern uint32_t MESSAGE_KEY_LON;
+
+static void inbox_received_handler(DictionaryIterator *iter, void *context) {
+  Tuple *lat_tuple = dict_find(iter, MESSAGE_KEY_LAT);
+  if (lat_tuple) {
+    int32_t lat = lat_tuple->value->int32;
+    if (lat < -90) lat = -90;
+    if (lat > 90) lat = 90;
+    s_lat = lat;
+    persist_write_int(PERSIST_KEY_LAT, s_lat);
+  }
+  Tuple *lon_tuple = dict_find(iter, MESSAGE_KEY_LON);
+  if (lon_tuple) {
+    int32_t lon = lon_tuple->value->int32;
+    if (lon < -180) lon = -180;
+    if (lon > 180) lon = 180;
+    s_lon = lon;
+    persist_write_int(PERSIST_KEY_LON, s_lon);
+    update_lon_correction();
+  }
+  layer_mark_dirty(s_canvas);
+}
+
+static void inbox_dropped_handler(AppMessageResult reason, void *context) {
+  APP_LOG(APP_LOG_LEVEL_WARNING, "AppMessage dropped: %d", (int)reason);
+}
+
+static void init(void) {
+  s_window = window_create();
+  window_set_background_color(s_window, GColorBlack);
+  window_set_window_handlers(s_window, (WindowHandlers){
+    .load = window_load, .unload = window_unload,
+  });
+  window_stack_push(s_window, true);
+
+  // Load persisted location
+  if (persist_exists(PERSIST_KEY_LAT)) {
+    s_lat = persist_read_int(PERSIST_KEY_LAT);
+    if (s_lat < -90 || s_lat > 90) s_lat = DEFAULT_LAT;
+  }
+  if (persist_exists(PERSIST_KEY_LON)) {
+    s_lon = persist_read_int(PERSIST_KEY_LON);
+    if (s_lon < -180 || s_lon > 180) s_lon = DEFAULT_LON;
+  }
+  update_lon_correction();
+
+  // AppMessage for config page
+  app_message_register_inbox_received(inbox_received_handler);
+  app_message_register_inbox_dropped(inbox_dropped_handler);
+  app_message_open(64, 64);
+
+  time_t now = time(NULL);
+  struct tm *t = localtime(&now);
+  s_time = *t;
+  s_day_minute = t->tm_hour * 60 + t->tm_min;
+  s_day_of_year = t->tm_yday;
+  s_total_minutes = 0;
+
+  s_bt_connected = connection_service_peek_pebble_app_connection();
+  connection_service_subscribe((ConnectionHandlers){
+    .pebble_app_connection_handler = bt_handler
+  });
+
+  BatteryChargeState bat = battery_state_service_peek();
+  s_battery_pct = bat.charge_percent;
+  battery_state_service_subscribe(battery_handler);
+
+#if DEBUG_FAST_FORWARD
+  s_sim_minute = 720;
+  tick_timer_service_subscribe(SECOND_UNIT, tick_handler);
+#else
+  tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
+#endif
+}
+
+static void deinit(void) {
+  tick_timer_service_unsubscribe();
+  connection_service_unsubscribe();
+  battery_state_service_unsubscribe();
+  app_message_deregister_callbacks();
+  window_destroy(s_window);
+}
+
+int main(void) {
+  init();
+  app_event_loop();
+  deinit();
+}
