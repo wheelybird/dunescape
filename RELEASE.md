@@ -34,6 +34,11 @@ The discs go in front rather than the digits being cut out of them: the
 discs are smaller than the thickest strokes of the clock face, so cutting
 the digits out leaves the sun as a dark blob whenever it lands mid-stroke.
 
+The daytime sun is a light yellow rather than the near-white it used to
+be. Each colour channel is quantised to one of four levels, and the old
+blue value sat where it dithered between the top two, which came out
+white -- close enough to the cream of the clock to be hard to pick out.
+
 ### Readability against a bright sky
 
 - The sky and dunes are now darkened behind the clock and date, at full

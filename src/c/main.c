@@ -654,12 +654,16 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 
     int ridge_at_sun = (sun_sx >= 0 && sun_sx < W) ? s_ridge[sun_sx] : avg_ridge;
     if (sun_sy < ridge_at_sun) {
+      // Blue drives the hue here: each channel quantises to 00/55/AA/FF, so a
+      // blue near 220 dithers between AA and FF and the disc comes out white.
+      // Holding it in the 55 band (roughly 70-90 before dithering) is what
+      // makes a light yellow rather than a cream.
       Col sun_col;
       if (alt > 10000)
-        sun_col = (Col){255, 252, 220};
+        sun_col = (Col){255, 250, 88};
       else if (alt > 3000) {
         int32_t f = (alt - 3000) * 1000 / 7000;
-        sun_col = col_lerp((Col){255, 220, 140}, (Col){255, 252, 220}, f);
+        sun_col = col_lerp((Col){255, 215, 84}, (Col){255, 250, 88}, f);
       } else if (alt > 0) {
         int32_t f = alt * 1000 / 3000;
         sun_col = col_lerp((Col){255, 180, 80}, (Col){255, 210, 80}, f);
