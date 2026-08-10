@@ -204,34 +204,37 @@ static int32_t scrim_at(int py) {
 // constant step across a row. So the inner loop needs no trig at all: one
 // table lookup and a couple of multiplies per wave. Both partial derivatives
 // share the same cosine, which is what makes the normal cheap.
-#define DUNE_WAVES 3
-#define DUNE_PHASE_BITS 16          // phase is in 1/65536 of a turn
-#define DUNE_FOCAL 400              // world units per screen pixel at Z = 1
-// Z = DUNE_ZK / (depth + DUNE_ZD0). ZD0 is large on purpose: a small one
-// sends Z to infinity at the skyline and packs dozens of crests into two or
-// three rows, which aliases into horizontal streaks.
-#define DUNE_ZK 6000000
-#define DUNE_ZD0 2500
+// The visible sand is the near flank of the dune whose crest is the skyline,
+// so its shape is derived from that crest line rather than being an
+// independent pattern. For a column the flank is parameterised by u, the
+// number of rows below that column's own crest:
+//
+//   dh/dZ = flank(u) + large smooth bumps + fine ripples
+//   dh/dX = bump and ripple terms + dh/dZ * (screen slope of the crest)
+//
+// The second term in dh/dX is the chain rule through u = y - crest(x), and it
+// is what makes the shading hug the crest instead of running across it.
+#define FLANK_SLOPE 520     // steepness just under the crest
+#define FLANK_LEN_N 13      // flank flattens over FLANK_LEN_N/10 of the sand
+#define CREST_TILT 520      // how hard the crest's own slope tilts the flank
+#define BUMP_AX 620         // large smooth swells, lateral gradient
+#define BUMP_AU 430         //   and down-flank gradient
+#define BUMP_CYC_X 12       // swells across the display, in tenths of a cycle
+#define BUMP_KU 190         // phase per row down the flank
+#define RIPPLE_AX 40        // fine ripples, much subtler than the swells
+#define RIPPLE_AU 70
+#define RIPPLE_CYC_X 5      // tenths of a cycle across the display
+#define RIPPLE_K 2600       // sets ripple spacing; see build_flank_tables()
+#define DUNE_FOCAL 400
 #define DUNE_RELIEF 1600            // how hard the relief bites into the light
-#define DUNE_KEY 350                // weight of the flat-ground term
+#define DUNE_KEY 420                // weight of the flat-ground term
 #define DUNE_AMBIENT 130            // floor, so lee faces are dark but not flat
 #define DUNE_HAZE 200               // aerial perspective at the skyline
-
-// Phase rate per unit of world Z and world X. The crests are deliberately
-// angled rather than square to the view: ridges running exactly left-right
-// are lit flat at sunrise and sunset, when the light comes along them, which
-// is precisely when the shadows should be at their longest.
-static const int16_t DUNE_F[DUNE_WAVES] = { 170,  140, 300 };
-static const int16_t DUNE_G[DUNE_WAVES] = { 100, -115, 400 };
-// Surface gradient contributions, A[i]*G[i] and A[i]*F[i], scaled so the
-// summed slope lands in roughly +/-1000. The ratio between the two carries
-// the shape of the surface, so they share a divisor.
-static const int16_t DUNE_AG[DUNE_WAVES] = { 313, -252, 200 };
-static const int16_t DUNE_AF[DUNE_WAVES] = { 531,  306, 150 };
-// How fast each wave migrates with the wind, relative to the ridge drift
-static const uint8_t DUNE_DRIFT[DUNE_WAVES] = { 1, 1, 3 };
+#define DUNE_PHASE_BITS 16          // phase is in 1/65536 of a turn
+#define FLANK_TAB 256               // indexed by rows below the crest
 
 static const int16_t SIN_LUT[256] = {
+
       0,    25,    49,    74,    98,   122,   147,   171,
     195,   219,   243,   267,   290,   314,   337,   360,
     383,   405,   428,   450,   471,   493,   514,   535,
@@ -265,6 +268,24 @@ static const int16_t SIN_LUT[256] = {
    -383,  -360,  -337,  -314,  -290,  -267,  -243,  -219,
    -195,  -171,  -147,  -122,   -98,   -74,   -49,   -25,
 };
+// Flank slope and ripple phase as a function of rows below the crest.
+// Rebuilt each frame because both depend on how tall the sand is; the ripple
+// phase is deliberately non-linear so ripples crowd together near the crest,
+// which is what distance does to them.
+static int16_t s_flank[FLANK_TAB];
+static int16_t s_ripple_ph[FLANK_TAB];
+
+static void build_flank_tables(int sand_rows) {
+  int32_t len = sand_rows * FLANK_LEN_N / 10;
+  if (len < 8) len = 8;
+  for (int u = 0; u < FLANK_TAB; u++) {
+    int32_t inv = 1000 - (int32_t)u * 1000 / len;
+    if (inv < 0) inv = 0;
+    // Quadratic falloff: steep just under the crest, easing to near flat
+    s_flank[u] = (int16_t)(FLANK_SLOPE * inv / 1000 * inv / 1000);
+    s_ripple_ph[u] = (int16_t)(((int32_t)RIPPLE_K * u * 400 / (u + 120)) & 0xFFFF);
+  }
+}
 
 static int32_t lut_cos(int32_t phase) {
   return SIN_LUT[((phase >> (DUNE_PHASE_BITS - 8)) + 64) & 0xFF];
@@ -889,48 +910,42 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     }
   } else {
 
-  // Shade the surface: dot the light against the normal of the heightfield,
+  // Shade the surface: dot the light against the normal of the flank,
   // n = (-dh/dX, 1, -dh/dZ). No normalisation -- steeper faces run brighter
   // and darker than they strictly should, which is the whole point on a
   // display with four levels per channel.
-  int32_t avg_ridge_wy = (int32_t)avg_ridge * 10000 / H;
-  int32_t theta[DUNE_WAVES], step[DUNE_WAVES];
+  build_flank_tables(H - min_ridge);
+  int32_t bump_step = 65536 * BUMP_CYC_X / 10 / W;
+  int32_t ripple_step = 65536 * RIPPLE_CYC_X / 10 / W;
 
   for (int py = min_ridge; py < H; py++) {
     int32_t wy = (int32_t)py * 10000 / H;
     int32_t row_k = 1000 - scrim_at(py);
 
-    // Distance to this row, measured off the mean skyline so that the ground
-    // plane stays flat and the ridge line is just where sand meets sky.
-    int32_t d = wy - avg_ridge_wy;
-    if (d < 60) d = 60;
-    int32_t zw = DUNE_ZK / (d + DUNE_ZD0);
-
-    for (int i = 0; i < DUNE_WAVES; i++) {
-      step[i] = DUNE_G[i] * zw / DUNE_FOCAL;
-      theta[i] = DUNE_F[i] * zw + s_dune_phase * DUNE_DRIFT[i]
-                 - step[i] * (W / 2);
-    }
-
-    // Aerial perspective: the far sand washes towards the horizon sky
-    int32_t haze = (d < 700) ? (700 - d) * DUNE_HAZE / 700 : 0;
+    // Aerial perspective is keyed to the mean skyline, since it is about
+    // distance rather than the shape of any one dune.
+    int32_t dh = wy - (int32_t)avg_ridge * 10000 / H;
+    int32_t haze = (dh < 700) ? (700 - dh) * DUNE_HAZE / 700 : 0;
 
     for (int px = 0; px < W; px++) {
       int rpx = s_ridge[px];
-      if (py < rpx) {
-        for (int i = 0; i < DUNE_WAVES; i++) theta[i] += step[i];
-        continue;
-      }
+      if (py < rpx) continue;
 
-      int32_t sx = 0, sz = 0;
-      for (int i = 0; i < DUNE_WAVES; i++) {
-        int32_t c = lut_cos(theta[i]);
-        sx += DUNE_AG[i] * c / 1000;
-        sz += DUNE_AF[i] * c / 1000;
-        theta[i] += step[i];
-      }
+      // Rows below this column's own crest -- the whole point, since every
+      // term below is a function of it and so follows the crest line.
+      int u = py - rpx;
+      if (u >= FLANK_TAB) u = FLANK_TAB - 1;
 
-      int32_t rel = (int32_t)(((int64_t)l_x * sx + (int64_t)l_z * sz) / 1000);
+      int32_t cb = lut_cos(bump_step * px + BUMP_KU * u + s_dune_phase);
+      int32_t cr = lut_cos(ripple_step * px + s_ripple_ph[u]
+                           + s_dune_phase * 3);
+
+      int32_t dhdz = s_flank[u] + BUMP_AU * cb / 1000 + RIPPLE_AU * cr / 1000;
+      int32_t dhdx = BUMP_AX * cb / 1000 + RIPPLE_AX * cr / 1000
+                   + dhdz * s_ridge_slope[px] * CREST_TILT / 1000000;
+
+      int32_t rel = (int32_t)(((int64_t)l_x * dhdx + (int64_t)l_z * dhdz)
+                              / 1000);
       // The flat-ground term is held well below full weight, or an overhead
       // sun floods every face to the top of the palette and the relief
       // disappears exactly when the sand is brightest.

@@ -52,30 +52,29 @@ horizontal position, so the dark band did not fall where the sun could not
 reach -- it just slid sideways as the sun moved, which is why the shadow
 always sat near the sun rather than opposite it.
 
-The sand is now a real heightfield: a sum of plane waves over a ground
-plane receding to the horizon, lit by dotting its surface normal against a
-sun direction built from the same altitude and hour angle that place the
-sun on screen. Lit and shaded faces now swing round through the day, the
-shadows are longest when the sun is low, and after sunset the moon takes
-over as the light source, dimmed by its phase.
+The sand is now the near flank of the dune whose crest is the skyline, and
+its shape is derived from that crest line rather than being an independent
+pattern laid underneath it. Every term is a function of how far a pixel
+sits below its own column's crest, so the shading follows the crest instead
+of running across it. On top of the flank sit large, smooth swells, and
+then fine ripples at a much lower amplitude.
 
-The crests are set at an angle to the view rather than square across it.
-Ridges running exactly left to right are lit flat at sunrise and sunset,
-when the light runs along them -- exactly when the shadows ought to be at
-their most dramatic.
+Lighting dots the surface normal against a sun direction built from the
+same altitude and hour angle that place the sun on screen, so the shading
+and the visible sun always agree. Lit and shaded faces swing round through
+the day, the shadows are longest when the sun is low, and after sunset the
+moon takes over as the light source, dimmed by its phase.
 
 Contrast is much wider too. The lit and shaded ends of the sand palette
 were close enough together that, once quantised to the four levels per
 channel the display actually has, they collapsed to a single step and
 sometimes to none at all. They are now two to three steps apart.
 
-None of this costs more to draw. Each wave's phase is linear in world
-position, and world position along a screen row is linear in the pixel
-index, so the phase advances by a fixed step across a row and both partial
-derivatives share one cosine. The inner loop does a table lookup and a few
-multiplies per wave, with no trigonometry at all -- the two separate sand
-renderers, one of which existed only to avoid per-pixel trig, are now a
-single path.
+None of this costs more to draw. The flank profile and the ripple spacing
+are small tables rebuilt once a frame, and the inner loop is two table
+lookups and a handful of multiplies with no trigonometry at all -- the two
+separate sand renderers, one of which existed only to avoid per-pixel trig,
+are now a single path.
 
 ### Wind speed
 
