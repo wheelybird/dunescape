@@ -369,6 +369,95 @@ static void compute_ridge(int W, int H) {
   s_ridge_slope[W - 1] = s_ridge[W - 1] - s_ridge[W - 2];
 }
 
+// --- Sun / moon disc ---
+// The disc is described rather than drawn directly, because it is rasterised
+// twice: once into the scene, and again after the text has been drawn, to
+// punch the digits through it. Both passes must agree pixel for pixel, so
+// they share disc_pixel().
+typedef struct {
+  int cx, cy, rad;
+  Col col;
+  int32_t alpha;      // overall visibility, 0-1000
+  int phase_dir;      // moon terminator direction, -1 or 1
+  int phase_offset;   // moon terminator offset; 0 for a full disc
+  Col sky_top, sky_bot;
+} Disc;
+
+// Colour of the disc at one pixel, or false if the pixel is not part of it.
+static bool disc_pixel(const Disc *d, int px, int py, int W, int H, GColor *out) {
+  if (px < 0 || px >= W || py < 0 || py >= H) return false;
+  if (py >= s_ridge[px]) return false;
+
+  int dx = px - d->cx;
+  int dy = py - d->cy;
+  int32_t dist_sq = dx * dx + dy * dy;
+  int32_t rad_sq = d->rad * d->rad;
+  if (dist_sq > rad_sq) return false;
+
+  // Unlit part of the moon: a second circle offset across the disc
+  if (d->phase_offset) {
+    int sdx = dx - d->phase_dir * d->phase_offset;
+    if (sdx * sdx + dy * dy <= rad_sq) return false;
+  }
+
+  int32_t edge_f = clamp32((rad_sq - dist_sq) * 1000 / (rad_sq / 3 + 1), 0, 1000);
+  int32_t final_alpha = d->alpha * edge_f / 1000;
+  int32_t sky_f = (int32_t)py * 1000 / H;
+  Col sky_here = col_scrim(col_lerp(d->sky_top, d->sky_bot, sky_f), py);
+  Col blended = col_lerp(sky_here, d->col, final_alpha);
+  *out = dgc(blended.r, blended.g, blended.b, px, py);
+  return true;
+}
+
+static void draw_disc(GContext *ctx, const Disc *d, int W, int H) {
+  for (int py = d->cy - d->rad; py <= d->cy + d->rad; py++) {
+    for (int px = d->cx - d->rad; px <= d->cx + d->rad; px++) {
+      GColor c;
+      if (disc_pixel(d, px, py, W, H, &c)) {
+        graphics_context_set_stroke_color(ctx, c);
+        graphics_draw_pixel(ctx, GPoint(px, py));
+      }
+    }
+  }
+}
+
+// Redraw the disc over the top of the clock, ringed in the shadow colour, for
+// the rows the text occupies. Without this the sun and moon spend most of
+// their arc hidden behind the digits, which got much worse once the font grew.
+//
+// The disc goes in front rather than the digits being punched through it: the
+// discs are smaller than the thickest digit strokes, so a knockout leaves them
+// as dark blobs whenever they land mid-stroke. The rim is what keeps the disc
+// from merging into the cream of a digit.
+static void overlay_disc(GContext *ctx, const Disc *d, int W, int H,
+                         int band_top, int band_bot, GColor dark) {
+  int y0 = d->cy - d->rad - 2, y1 = d->cy + d->rad + 2;
+  if (y0 < band_top) y0 = band_top;
+  if (y1 > band_bot) y1 = band_bot;
+  if (y0 > y1) return;
+
+  for (int py = y0; py <= y1; py++) {
+    for (int px = d->cx - d->rad - 2; px <= d->cx + d->rad + 2; px++) {
+      GColor c;
+      if (disc_pixel(d, px, py, W, H, &c)) {
+        graphics_context_set_stroke_color(ctx, c);
+        graphics_draw_pixel(ctx, GPoint(px, py));
+        continue;
+      }
+      // Rim: just outside the lit area, following the moon's terminator too
+      if (px < 0 || px >= W || py < 0 || py >= H) continue;
+      bool touches = false;
+      for (int ny = py - 2; ny <= py + 2 && !touches; ny++)
+        for (int nx = px - 2; nx <= px + 2 && !touches; nx++)
+          if (disc_pixel(d, nx, ny, W, H, &c)) touches = true;
+      if (touches) {
+        graphics_context_set_stroke_color(ctx, dark);
+        graphics_draw_pixel(ctx, GPoint(px, py));
+      }
+    }
+  }
+}
+
 // --- Outlined text ---
 // Pebble has no text stroke, so the string is drawn repeatedly in the
 // shadow colour at offsets around the origin before the fill pass. Ring 1
@@ -424,6 +513,8 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   int time_h = TIME_FONT_H[tsz];
   int time_top = TIME_FONT_TOP[tsz];
   int date_top = time_top + time_h + DATE_GAP;
+  int band_top = time_top - 2;
+  int band_bot = date_top + DATE_H + 2;
   s_scrim_bot = date_top + DATE_H / 2;
   s_scrim_fade = H / SCRIM_FADE_DIV;
   if (s_scrim_fade < 1) s_scrim_fade = 1;
@@ -553,6 +644,8 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   }
 
   // --- Sun disc ---
+  Disc sun_disc;
+  bool has_sun = false;
 #if FEAT_SUN_DISC
   if (alt > -3000) {
     int sun_sx = disc_screen_x(sx_w, W);
@@ -575,33 +668,22 @@ static void canvas_update(Layer *layer, GContext *ctx) {
         sun_col = col_lerp((Col){255, 100, 40}, (Col){255, 180, 80}, f);
       }
 
-      int32_t disc_alpha = (alt < 2000)
-        ? clamp32((alt + 3000) * 1000 / 5000, 0, 1000) : 1000;
-
-      int rad_sq = rad * rad;
-      for (int dy = -rad; dy <= rad; dy++) {
-        for (int dx = -rad; dx <= rad; dx++) {
-          int32_t dist_sq = dx * dx + dy * dy;
-          if (dist_sq <= rad_sq) {
-            int px = sun_sx + dx;
-            int py = sun_sy + dy;
-            if (px >= 0 && px < W && py >= 0 && py < H && py < s_ridge[px]) {
-              int32_t edge_f = clamp32((rad_sq - dist_sq) * 1000 / (rad_sq / 3 + 1), 0, 1000);
-              int32_t final_alpha = disc_alpha * edge_f / 1000;
-              int32_t sky_f = (int32_t)py * 1000 / H;
-              Col sky_here = col_scrim(col_lerp(pal.sky_top, pal.sky_bot, sky_f), py);
-              Col blended = col_lerp(sky_here, sun_col, final_alpha);
-              graphics_context_set_stroke_color(ctx, dgc(blended.r, blended.g, blended.b, px, py));
-              graphics_draw_pixel(ctx, GPoint(px, py));
-            }
-          }
-        }
-      }
+      sun_disc = (Disc){
+        .cx = sun_sx, .cy = sun_sy, .rad = rad, .col = sun_col,
+        .alpha = (alt < 2000)
+          ? clamp32((alt + 3000) * 1000 / 5000, 0, 1000) : 1000,
+        .phase_dir = 0, .phase_offset = 0,
+        .sky_top = pal.sky_top, .sky_bot = pal.sky_bot
+      };
+      has_sun = true;
+      draw_disc(ctx, &sun_disc, W, H);
     }
   }
 #endif
 
   // --- Moon disc ---
+  Disc moon_disc;
+  bool has_moon = false;
 #if FEAT_MOON_DISC
   if (alt < 5000) {
     int32_t moon_ha_x = 10000 - sx_w;
@@ -618,36 +700,20 @@ static void canvas_update(Layer *layer, GContext *ctx) {
           moon_vis = moon_vis * clamp32((moon_alt + 3000) * 1000 / 5000, 0, 1000) / 1000;
 
         if (moon_vis > 100) {
-          Col moon_col = {220, 225, 240};
-          // Waxing (0..14765): right side lit => phase_dir = -1
-          // Waning (14765..29531): left side lit => phase_dir = 1
-          int phase_dir = (phase_md < 14765) ? -1 : 1;
-          // phase_offset: 0 at full moon (complete disc), rad+1 at new (invisible)
-          int phase_offset = (int)((int64_t)(1000 - s_moon_illum) * (rad + 1) / 1000);
-          int rad_sq = rad * rad;
-
-          for (int dy = -rad; dy <= rad; dy++) {
-            for (int dx = -rad; dx <= rad; dx++) {
-              int32_t dist_sq = dx * dx + dy * dy;
-              if (dist_sq <= rad_sq) {
-                int px = moon_sx + dx;
-                int py = moon_sy + dy;
-                if (px >= 0 && px < W && py >= 0 && py < H && py < s_ridge[px]) {
-                  int sdx = dx - phase_dir * phase_offset;
-                  if (sdx * sdx + dy * dy <= rad_sq)
-                    continue;
-
-                  int32_t edge_f = clamp32((rad_sq - dist_sq) * 1000 / (rad_sq / 3 + 1), 0, 1000);
-                  int32_t final_alpha = moon_vis * edge_f / 1000;
-                  int32_t sky_f = (int32_t)py * 1000 / H;
-                  Col sky_here = col_scrim(col_lerp(pal.sky_top, pal.sky_bot, sky_f), py);
-                  Col blended = col_lerp(sky_here, moon_col, final_alpha);
-                  graphics_context_set_stroke_color(ctx, dgc(blended.r, blended.g, blended.b, px, py));
-                  graphics_draw_pixel(ctx, GPoint(px, py));
-                }
-              }
-            }
-          }
+          moon_disc = (Disc){
+            .cx = moon_sx, .cy = moon_sy, .rad = rad,
+            .col = (Col){220, 225, 240},
+            .alpha = moon_vis,
+            // Waxing (0..14765): right side lit => phase_dir = -1
+            // Waning (14765..29531): left side lit => phase_dir = 1
+            .phase_dir = (phase_md < 14765) ? -1 : 1,
+            // 0 at full moon (complete disc), rad+1 at new (invisible)
+            .phase_offset =
+              (int)((int64_t)(1000 - s_moon_illum) * (rad + 1) / 1000),
+            .sky_top = pal.sky_top, .sky_bot = pal.sky_bot
+          };
+          has_moon = true;
+          draw_disc(ctx, &moon_disc, W, H);
         }
       }
     }
@@ -899,6 +965,14 @@ static void canvas_update(Layer *layer, GContext *ctx) {
                   GTextAlignmentRight, text_col, shadow_col, 1);
   }
 #endif
+
+  // Bring the sun and moon back out from behind the clock. Without this the
+  // discs spend most of their arc hidden by the text, which got noticeably
+  // worse once the font grew.
+  if (has_sun)
+    overlay_disc(ctx, &sun_disc, W, H, band_top, band_bot, shadow_col);
+  if (has_moon)
+    overlay_disc(ctx, &moon_disc, W, H, band_top, band_bot, shadow_col);
 
   // --- Bluetooth disconnect indicator ---
   // Small empty circle on the dune. Square displays: bottom-right.

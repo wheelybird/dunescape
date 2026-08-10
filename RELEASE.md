@@ -22,6 +22,18 @@ A **Time size** control on the settings page picks small, medium or large.
 Medium is the default. The choice is stored on the watch, so it survives a
 restart even before the phone reconnects.
 
+### Sun and moon in front of the clock
+
+With a larger clock the sun and moon spent most of their arc hidden behind
+the digits. They are now drawn over the top of the text, ringed in the
+shadow colour so they do not merge into the cream of a digit. The rim is
+what makes this work on the black-and-white watches too, where there is no
+colour difference to rely on.
+
+The discs go in front rather than the digits being cut out of them: the
+discs are smaller than the thickest strokes of the clock face, so cutting
+the digits out leaves the sun as a dark blob whenever it lands mid-stroke.
+
 ### Readability against a bright sky
 
 - The sky and dunes are now darkened behind the clock and date, at full
