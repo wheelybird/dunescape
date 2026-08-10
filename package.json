@@ -13,7 +13,8 @@
     "messageKeys": {
       "LAT": 0,
       "LON": 1,
-      "TIMESIZE": 2
+      "TIMESIZE": 2,
+      "WIND": 3
     },
     "targetPlatforms": [
       "aplite",

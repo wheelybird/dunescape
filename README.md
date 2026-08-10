@@ -16,6 +16,7 @@ An animated desert watchface for Pebble smartwatches. Dunescape renders a living
 - **Low battery mode** -- below 20% charge, the scene flattens to solid colours, reducing CPU load while serving as a visual indicator.
 - **Bluetooth disconnect indicator** -- a small filled circle on the dunes.
 - **Location settings** -- set your latitude and longitude from GPS, a curated list of the world's sandy deserts (ergs), or manual entry. Setting the longitude lets you see what the sky would look like at any location, regardless of your timezone.
+- **Adjustable wind speed** -- how fast the dunes drift and reshape, from Calm (a full change of shape takes about a day and a half) to Haboob (under an hour), named after real desert winds.
 - **Adjustable clock size** -- small, medium or large, set from the settings page. The clock is drawn in a heavy condensed face sized for each display, over a soft darkening of the sky that keeps it readable against a bright midday horizon.
 
 ## Supported Platforms
@@ -60,8 +61,8 @@ dunescape/
 ## Configuration
 
 Open the Pebble app on your phone, find Dunescape, and tap the settings gear.
-You can set the **time size** to small, medium or large, and set your
-location by:
+You can set the **time size** to small, medium or large, choose a
+**wind speed** for how quickly the dunes shift, and set your location by:
 
 - Tapping **Use my location** to fill in your GPS coordinates
 - Selecting from a list of the world's sandy deserts and ergs

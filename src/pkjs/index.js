@@ -15,6 +15,10 @@ Pebble.addEventListener('ready', function() {
   if (timesize !== null) {
     msg.TIMESIZE = parseInt(timesize, 10);
   }
+  var wind = localStorage.getItem('wind');
+  if (wind !== null) {
+    msg.WIND = parseInt(wind, 10);
+  }
   if (Object.keys(msg).length > 0) {
     Pebble.sendAppMessage(msg);
   }
@@ -37,8 +41,11 @@ Pebble.addEventListener('showConfiguration', function() {
   if (currentSize === null) currentSize = '1';
   var dLat = localStorage.getItem('detected_lat') || '';
   var dLon = localStorage.getItem('detected_lon') || '';
+  var currentWind = localStorage.getItem('wind');
+  if (currentWind === null) currentWind = '2';
   var url = 'data:text/html,' + encodeURIComponent(
-    generateConfigPage(currentLat, currentLon, currentSize, dLat, dLon));
+    generateConfigPage(currentLat, currentLon, currentSize, currentWind,
+                       dLat, dLon));
   Pebble.openURL(url);
 });
 
@@ -54,29 +61,55 @@ Pebble.addEventListener('webviewclosed', function(e) {
     var lat = parseInt(config.lat, 10);
     var lon = parseInt(config.lon, 10);
     var timesize = parseInt(config.timesize, 10);
+    var wind = parseInt(config.wind, 10);
     if (isNaN(lat)) lat = 25;
     if (isNaN(lon)) lon = -6;
     if (isNaN(timesize)) timesize = 1;
+    if (isNaN(wind)) wind = 2;
     if (lat < -90) lat = -90;
     if (lat > 90) lat = 90;
     if (lon < -180) lon = -180;
     if (lon > 180) lon = 180;
     if (timesize < 0) timesize = 0;
     if (timesize > 2) timesize = 2;
+    if (wind < 0) wind = 0;
+    if (wind > 4) wind = 4;
     localStorage.setItem('lat', lat.toString());
     localStorage.setItem('lon', lon.toString());
     localStorage.setItem('timesize', timesize.toString());
+    localStorage.setItem('wind', wind.toString());
 
     Pebble.sendAppMessage({
-      'LAT': lat, 'LON': lon, 'TIMESIZE': timesize
+      'LAT': lat, 'LON': lon, 'TIMESIZE': timesize, 'WIND': wind
     }, function() {
       console.log('Config sent: lat=' + lat + ' lon=' + lon
-                  + ' timesize=' + timesize);
+                  + ' timesize=' + timesize + ' wind=' + wind);
     }, function(err) {
       console.log('Config send failed: ' + JSON.stringify(err));
     });
   }
 });
+
+// Named after real desert winds, ascending by strength. The times are how
+// long the dunes take to travel through a full change of shape.
+var WINDS = [
+  ['0', 'Calm', 'about a day and a half'],
+  ['1', 'Harmattan', 'about 15 hours'],
+  ['2', 'Sirocco', 'about 5 hours'],
+  ['3', 'Shamal', 'about 2 hours'],
+  ['4', 'Haboob', 'about 50 minutes']
+];
+
+function windOptions(currentWind) {
+  var out = [];
+  for (var i = 0; i < WINDS.length; i++) {
+    var w = WINDS[i];
+    out.push('<option value="' + w[0] + '"'
+      + (w[0] === currentWind ? ' selected' : '') + '>'
+      + w[1] + ' — ' + w[2] + '</option>');
+  }
+  return out.join('');
+}
 
 function sizeBtn(value, label, currentSize) {
   var cls = 's' + (parseInt(value, 10) + 1)
@@ -85,7 +118,8 @@ function sizeBtn(value, label, currentSize) {
     + '" onclick="pickSize(\'' + value + '\')">' + label + '</button>';
 }
 
-function generateConfigPage(currentLat, currentLon, currentSize, dLat, dLon) {
+function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
+                            dLat, dLon) {
   var hasDetected = (dLat !== '' && dLon !== '');
   var locateBtn = hasDetected
     ? '<button class="locate" onclick="useDetected()">'
@@ -141,6 +175,18 @@ function generateConfigPage(currentLat, currentLon, currentSize, dLat, dLon) {
     '<div class="note">How large the clock is drawn. Larger sizes are ',
     'easier to read on the watch; smaller ones leave more of the dunes ',
     'visible.</div>',
+    '</div>',
+    '',
+    '<hr>',
+    '',
+    '<div class="field">',
+    '<h2>Wind speed</h2>',
+    '<select id="wind">',
+    windOptions(currentWind),
+    '</select>',
+    '<div class="note">How quickly the dunes drift and change shape. At ',
+    'Calm the landscape is almost still from one glance to the next; at ',
+    'Haboob it reshapes while you watch.</div>',
     '</div>',
     '',
     '<hr>',
@@ -245,7 +291,8 @@ function generateConfigPage(currentLat, currentLon, currentSize, dLat, dLon) {
     'function done(){',
     '  var lat=document.getElementById("lat").value;',
     '  var lon=document.getElementById("lon").value;',
-    '  var result=JSON.stringify({lat:lat,lon:lon,timesize:timesize});',
+    '  var wind=document.getElementById("wind").value;',
+    '  var result=JSON.stringify({lat:lat,lon:lon,timesize:timesize,wind:wind});',
     '  window.location.href="pebblejs://close#"+encodeURIComponent(result);',
     '}',
     '</script></body></html>'

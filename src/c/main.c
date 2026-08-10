@@ -12,13 +12,29 @@
 #define DEFAULT_LAT 25
 #define DEFAULT_LON -6
 #define DEFAULT_TIMESIZE 1 // 0 = small, 1 = medium, 2 = large
+#define DEFAULT_WIND 2     // see WIND_SCALE below; 2 keeps the v1.1 pace
 #define PERSIST_KEY_LAT 0
 #define PERSIST_KEY_LON 1
 #define PERSIST_KEY_TIMESIZE 2
+#define PERSIST_KEY_WIND 3
 static int32_t s_lat = DEFAULT_LAT;
 static int32_t s_lon = DEFAULT_LON; // degrees east, -180..180
 static int32_t s_lon_correction = 0; // minutes offset for solar time
 static int32_t s_time_size = DEFAULT_TIMESIZE;
+static int32_t s_wind = DEFAULT_WIND;
+
+// How fast the dunes drift and reshape, as a permille multiplier on the
+// original rate. The dominant ridge wave takes about 5 hours to travel a
+// full cycle at 1000, so the ladder runs from roughly a day and a half at
+// Calm down to under an hour at Haboob.
+//
+//   0 Calm       ~41 hours
+//   1 Harmattan  ~15 hours
+//   2 Sirocco    ~5 hours   (the v1.1 pace, and the default)
+//   3 Shamal     ~2 hours
+//   4 Haboob     ~50 minutes
+#define WIND_LEVELS 5
+static const uint16_t WIND_SCALE[WIND_LEVELS] = {125, 333, 1000, 2500, 6000};
 
 // --- Settings ---
 #define BT_VIBRATE true
@@ -355,11 +371,27 @@ static void init_stars(int w, int h) {
 
 // --- Ridge ---
 static void compute_ridge(int W, int H) {
-  int32_t tm = (int32_t)s_total_minutes;
+  // Driven by absolute time rather than minutes since launch, so the dunes
+  // carry on from where they were instead of snapping back to their starting
+  // shape every time the watchface is reloaded. At the slower wind settings a
+  // reset would otherwise undo hours of drift.
+#if DEBUG_FAST_FORWARD
+  int64_t tm = (int64_t)s_total_minutes;
+#else
+  int64_t tm = (int64_t)(time(NULL) / 60);
+#endif
+  int32_t scale = WIND_SCALE[clamp32(s_wind, 0, WIND_LEVELS - 1)];
+
+  // Wrapped at a full turn (2*pi milli-radians, times the 1000 the arguments
+  // are scaled by) so the phase cannot overflow however long the watch has
+  // been up, or how fast the wind is set.
+  int32_t p1 = (int32_t)((tm * 20400 * scale / 1000) % 6283000);
+  int32_t p2 = (int32_t)((tm * 10200 * scale / 1000) % 6283000);
+
   for (int px = 0; px < W; px++) {
     int32_t wx = (int32_t)px * 10000 / W;
-    int32_t arg1 = (wx * 400 - tm * 20400) / 1000;
-    int32_t arg2 = (wx * 900 + tm * 10200) / 1000;
+    int32_t arg1 = (wx * 400 - p1) / 1000;
+    int32_t arg2 = (wx * 900 + p2) / 1000;
     int32_t ry = 6800 + 800 * np_sin(arg1) / 1000 + 400 * np_cos(arg2) / 1000;
     s_ridge[px] = (int16_t)(ry * H / 10000);
   }
@@ -1058,6 +1090,7 @@ static void window_unload(Window *window) {
 extern uint32_t MESSAGE_KEY_LAT;
 extern uint32_t MESSAGE_KEY_LON;
 extern uint32_t MESSAGE_KEY_TIMESIZE;
+extern uint32_t MESSAGE_KEY_WIND;
 
 static void inbox_received_handler(DictionaryIterator *iter, void *context) {
   Tuple *lat_tuple = dict_find(iter, MESSAGE_KEY_LAT);
@@ -1086,6 +1119,11 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
     }
     persist_write_int(PERSIST_KEY_TIMESIZE, s_time_size);
   }
+  Tuple *wind_tuple = dict_find(iter, MESSAGE_KEY_WIND);
+  if (wind_tuple) {
+    s_wind = clamp32(wind_tuple->value->int32, 0, WIND_LEVELS - 1);
+    persist_write_int(PERSIST_KEY_WIND, s_wind);
+  }
   layer_mark_dirty(s_canvas);
 }
 
@@ -1107,6 +1145,10 @@ static void init(void) {
   if (persist_exists(PERSIST_KEY_TIMESIZE)) {
     s_time_size = persist_read_int(PERSIST_KEY_TIMESIZE);
     if (s_time_size < 0 || s_time_size > 2) s_time_size = DEFAULT_TIMESIZE;
+  }
+  if (persist_exists(PERSIST_KEY_WIND)) {
+    s_wind = persist_read_int(PERSIST_KEY_WIND);
+    if (s_wind < 0 || s_wind >= WIND_LEVELS) s_wind = DEFAULT_WIND;
   }
   update_lon_correction();
 

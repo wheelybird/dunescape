@@ -39,6 +39,29 @@ be. Each colour channel is quantised to one of four levels, and the old
 blue value sat where it dithered between the top two, which came out
 white -- close enough to the cream of the clock to be hard to pick out.
 
+### Wind speed
+
+The dunes drift and change shape over time, and how fast they do it is now
+a setting, named after real desert winds:
+
+| | A full change of shape takes |
+|---|---|
+| Calm | about a day and a half |
+| Harmattan | about 15 hours |
+| Sirocco | about 5 hours |
+| Shamal | about 2 hours |
+| Haboob | about 50 minutes |
+
+Sirocco is the default and matches the pace in v1.1, so nothing changes
+unless you pick something else. At Calm the landscape is close to still
+from one glance to the next but has visibly moved on by the next day; at
+Haboob it reshapes while you watch.
+
+The dunes now also follow the clock rather than counting from when the
+watchface was loaded, so their shape carries over instead of snapping back
+to the start every time you come back from another app. Without that the
+slower settings would have spent most of their time undoing themselves.
+
 ### Readability against a bright sky
 
 - The sky and dunes are now darkened behind the clock and date, at full
