@@ -1,5 +1,45 @@
 # Release Notes
 
+## v1.2
+
+### A bigger, bolder clock
+
+The time was previously drawn in Bitham 42 Light, a thin face at a fixed
+size. On the higher-resolution displays that left the clock small relative
+to the screen, and the light weight gave up most of its contrast on the
+real e-paper panel, which is far less vivid than the emulators suggest.
+
+The clock is now set in Oswald Bold, embedded as a resource and subset to
+just the digits and the colon so it costs only a few KB. Each platform gets
+three sizes tuned to its display -- on Pebble Time 2 that is 56, 68 and
+80px against the old 42px -- chosen so that "23:59" always clears the
+display width, and on the round watches the chord across the top of the
+digits rather than the full diameter.
+
+### Time size setting
+
+A **Time size** control on the settings page picks small, medium or large.
+Medium is the default. The choice is stored on the watch, so it survives a
+restart even before the phone reconnects.
+
+### Readability against a bright sky
+
+- The sky and dunes are now darkened behind the clock and date, at full
+  strength across the top of the display and fading out below the text.
+  The darkening is applied while the scene is drawn rather than painted
+  over it, so it costs nothing extra and stays smooth through the dither.
+  The sun keeps its own brightness where it passes behind the text.
+- The dark outline around the text thickens from 1px to 2px at the larger
+  sizes, so it stays proportional to the weight of the digits.
+- Text colour moved from bright yellow to a warm cream by day and near
+  white at night, both of which sit higher up the display's luminance
+  range than the yellow did.
+- The date is set in a larger face on the bigger displays instead of a
+  fixed 21px.
+- In 12-hour mode, AM/PM now sits right-aligned on the date row. It
+  previously sat at a hard-coded offset beside the time, which no longer
+  fits at these sizes.
+
 ## v1.1
 
 ### Location settings

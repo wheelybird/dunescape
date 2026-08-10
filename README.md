@@ -16,6 +16,7 @@ An animated desert watchface for Pebble smartwatches. Dunescape renders a living
 - **Low battery mode** -- below 20% charge, the scene flattens to solid colours, reducing CPU load while serving as a visual indicator.
 - **Bluetooth disconnect indicator** -- a small filled circle on the dunes.
 - **Location settings** -- set your latitude and longitude from GPS, a curated list of the world's sandy deserts (ergs), or manual entry. Setting the longitude lets you see what the sky would look like at any location, regardless of your timezone.
+- **Adjustable clock size** -- small, medium or large, set from the settings page. The clock is drawn in a heavy condensed face sized for each display, over a soft darkening of the sky that keeps it readable against a bright midday horizon.
 
 ## Supported Platforms
 
@@ -51,12 +52,16 @@ dunescape/
   src/pkjs/index.js         Configuration page
   resources/images/
     dunes_icon.png           25x25 app menu icon
+  resources/fonts/
+    Oswald-Bold.ttf          Clock face, subset to digits at build time
+    OFL.txt                  SIL Open Font License for Oswald
 ```
 
 ## Configuration
 
 Open the Pebble app on your phone, find Dunescape, and tap the settings gear.
-You can set your location by:
+You can set the **time size** to small, medium or large, and set your
+location by:
 
 - Tapping **Use my location** to fill in your GPS coordinates
 - Selecting from a list of the world's sandy deserts and ergs
@@ -67,3 +72,6 @@ The sun and moon will match the sky at your chosen location.
 ## License
 
 [MIT](LICENSE)
+
+The bundled Oswald font is © the Oswald Project Authors and is licensed
+under the [SIL Open Font License 1.1](resources/fonts/OFL.txt).

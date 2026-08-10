@@ -4,13 +4,19 @@ var detectedLon = null;
 
 Pebble.addEventListener('ready', function() {
   // Send persisted config to watch
+  var msg = {};
   var lat = localStorage.getItem('lat');
   var lon = localStorage.getItem('lon');
   if (lat !== null && lon !== null) {
-    Pebble.sendAppMessage({
-      'LAT': parseInt(lat, 10),
-      'LON': parseInt(lon, 10)
-    });
+    msg.LAT = parseInt(lat, 10);
+    msg.LON = parseInt(lon, 10);
+  }
+  var timesize = localStorage.getItem('timesize');
+  if (timesize !== null) {
+    msg.TIMESIZE = parseInt(timesize, 10);
+  }
+  if (Object.keys(msg).length > 0) {
+    Pebble.sendAppMessage(msg);
   }
 
   // Cache device location for config page
@@ -27,10 +33,12 @@ Pebble.addEventListener('ready', function() {
 Pebble.addEventListener('showConfiguration', function() {
   var currentLat = localStorage.getItem('lat') || '25';
   var currentLon = localStorage.getItem('lon') || '-6';
+  var currentSize = localStorage.getItem('timesize');
+  if (currentSize === null) currentSize = '1';
   var dLat = localStorage.getItem('detected_lat') || '';
   var dLon = localStorage.getItem('detected_lon') || '';
   var url = 'data:text/html,' + encodeURIComponent(
-    generateConfigPage(currentLat, currentLon, dLat, dLon));
+    generateConfigPage(currentLat, currentLon, currentSize, dLat, dLon));
   Pebble.openURL(url);
 });
 
@@ -45,24 +53,39 @@ Pebble.addEventListener('webviewclosed', function(e) {
     }
     var lat = parseInt(config.lat, 10);
     var lon = parseInt(config.lon, 10);
+    var timesize = parseInt(config.timesize, 10);
     if (isNaN(lat)) lat = 25;
     if (isNaN(lon)) lon = -6;
+    if (isNaN(timesize)) timesize = 1;
     if (lat < -90) lat = -90;
     if (lat > 90) lat = 90;
     if (lon < -180) lon = -180;
     if (lon > 180) lon = 180;
+    if (timesize < 0) timesize = 0;
+    if (timesize > 2) timesize = 2;
     localStorage.setItem('lat', lat.toString());
     localStorage.setItem('lon', lon.toString());
+    localStorage.setItem('timesize', timesize.toString());
 
-    Pebble.sendAppMessage({ 'LAT': lat, 'LON': lon }, function() {
-      console.log('Config sent: lat=' + lat + ' lon=' + lon);
+    Pebble.sendAppMessage({
+      'LAT': lat, 'LON': lon, 'TIMESIZE': timesize
+    }, function() {
+      console.log('Config sent: lat=' + lat + ' lon=' + lon
+                  + ' timesize=' + timesize);
     }, function(err) {
       console.log('Config send failed: ' + JSON.stringify(err));
     });
   }
 });
 
-function generateConfigPage(currentLat, currentLon, dLat, dLon) {
+function sizeBtn(value, label, currentSize) {
+  var cls = 's' + (parseInt(value, 10) + 1)
+    + (value === currentSize ? ' sel' : '');
+  return '<button type="button" class="' + cls + '" data-v="' + value
+    + '" onclick="pickSize(\'' + value + '\')">' + label + '</button>';
+}
+
+function generateConfigPage(currentLat, currentLon, currentSize, dLat, dLon) {
   var hasDetected = (dLat !== '' && dLon !== '');
   var locateBtn = hasDetected
     ? '<button class="locate" onclick="useDetected()">'
@@ -98,8 +121,30 @@ function generateConfigPage(currentLat, currentLon, dLat, dLon) {
     '.note{font-size:0.8em;color:#999;margin-top:6px}',
     'hr{border:none;border-top:1px solid #ddd;margin:20px 0}',
     'h2{font-size:1.1em;color:#555;margin-bottom:8px}',
+    '.sizes{display:flex;gap:10px}',
+    '.sizes button{flex:1;margin-top:0;background:#ddd6c4;color:#5a4a1a;',
+    'font-weight:bold;padding:16px 0}',
+    '.sizes button.sel{background:#8b6914;color:white}',
+    '.sizes button.s1{font-size:1.1em}',
+    '.sizes button.s2{font-size:1.5em}',
+    '.sizes button.s3{font-size:1.9em}',
     '</style></head><body>',
     '<h1>Dunescape</h1>',
+    '',
+    '<div class="field">',
+    '<h2>Time size</h2>',
+    '<div class="sizes">',
+    sizeBtn('0', 'S', currentSize),
+    sizeBtn('1', 'M', currentSize),
+    sizeBtn('2', 'L', currentSize),
+    '</div>',
+    '<div class="note">How large the clock is drawn. Larger sizes are ',
+    'easier to read on the watch; smaller ones leave more of the dunes ',
+    'visible.</div>',
+    '</div>',
+    '',
+    '<hr>',
+    '',
     '<p>Set the location for the solar and lunar cycle. Selecting your ',
     'location or an erg below will update the coordinates. You can also ',
     'edit the latitude and longitude directly.</p>',
@@ -188,10 +233,19 @@ function generateConfigPage(currentLat, currentLon, dLat, dLon) {
     '  document.getElementById("lat").value=parts[0];',
     '  document.getElementById("lon").value=parts[1];',
     '}',
+    'var timesize="' + currentSize + '";',
+    'function pickSize(v){',
+    '  timesize=v;',
+    '  var b=document.querySelectorAll(".sizes button");',
+    '  for(var i=0;i<b.length;i++){',
+    '    if(b[i].getAttribute("data-v")===v)b[i].className+=" sel";',
+    '    else b[i].className=b[i].className.replace(" sel","");',
+    '  }',
+    '}',
     'function done(){',
     '  var lat=document.getElementById("lat").value;',
     '  var lon=document.getElementById("lon").value;',
-    '  var result=JSON.stringify({lat:lat,lon:lon});',
+    '  var result=JSON.stringify({lat:lat,lon:lon,timesize:timesize});',
     '  window.location.href="pebblejs://close#"+encodeURIComponent(result);',
     '}',
     '</script></body></html>'

@@ -1,7 +1,7 @@
 {
   "name": "dunescape",
   "author": "wheelybird",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "keywords": ["pebble-app"],
   "private": true,
   "dependencies": {},
@@ -12,7 +12,8 @@
     "enableMultiJS": true,
     "messageKeys": {
       "LAT": 0,
-      "LON": 1
+      "LON": 1,
+      "TIMESIZE": 2
     },
     "targetPlatforms": [
       "aplite",
@@ -33,6 +34,83 @@
           "name": "IMAGE_DUNES_ICON",
           "file": "images/dunes_icon.png",
           "menuIcon": true
+        },
+        {
+          "type": "font",
+          "name": "FONT_DUNE_40",
+          "file": "fonts/Oswald-Bold.ttf",
+          "characterRegex": "[0-9:]",
+          "targetPlatforms": ["aplite", "basalt", "diorite"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_DUNE_48",
+          "file": "fonts/Oswald-Bold.ttf",
+          "characterRegex": "[0-9:]",
+          "targetPlatforms": ["aplite", "basalt", "diorite"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_DUNE_56",
+          "file": "fonts/Oswald-Bold.ttf",
+          "characterRegex": "[0-9:]",
+          "targetPlatforms": ["aplite", "basalt", "diorite", "emery"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_DUNE_44",
+          "file": "fonts/Oswald-Bold.ttf",
+          "characterRegex": "[0-9:]",
+          "targetPlatforms": ["chalk"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_DUNE_52",
+          "file": "fonts/Oswald-Bold.ttf",
+          "characterRegex": "[0-9:]",
+          "targetPlatforms": ["chalk"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_DUNE_60",
+          "file": "fonts/Oswald-Bold.ttf",
+          "characterRegex": "[0-9:]",
+          "targetPlatforms": ["chalk"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_DUNE_68",
+          "file": "fonts/Oswald-Bold.ttf",
+          "characterRegex": "[0-9:]",
+          "targetPlatforms": ["emery"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_DUNE_80",
+          "file": "fonts/Oswald-Bold.ttf",
+          "characterRegex": "[0-9:]",
+          "targetPlatforms": ["emery"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_DUNE_64",
+          "file": "fonts/Oswald-Bold.ttf",
+          "characterRegex": "[0-9:]",
+          "targetPlatforms": ["gabbro"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_DUNE_76",
+          "file": "fonts/Oswald-Bold.ttf",
+          "characterRegex": "[0-9:]",
+          "targetPlatforms": ["gabbro"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_DUNE_88",
+          "file": "fonts/Oswald-Bold.ttf",
+          "characterRegex": "[0-9:]",
+          "targetPlatforms": ["gabbro"]
         }
       ]
     }

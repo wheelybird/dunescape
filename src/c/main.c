@@ -11,11 +11,14 @@
 #define MAX_STARS 80
 #define DEFAULT_LAT 25
 #define DEFAULT_LON -6
+#define DEFAULT_TIMESIZE 1 // 0 = small, 1 = medium, 2 = large
 #define PERSIST_KEY_LAT 0
 #define PERSIST_KEY_LON 1
+#define PERSIST_KEY_TIMESIZE 2
 static int32_t s_lat = DEFAULT_LAT;
 static int32_t s_lon = DEFAULT_LON; // degrees east, -180..180
 static int32_t s_lon_correction = 0; // minutes offset for solar time
+static int32_t s_time_size = DEFAULT_TIMESIZE;
 
 // --- Settings ---
 #define BT_VIBRATE true
@@ -36,6 +39,73 @@ static int32_t s_lon_correction = 0; // minutes offset for solar time
 // Sun/moon disc sizing
 #define DISC_RADIUS_BASE 6
 // Moon phase offset is now computed dynamically from the real lunar cycle
+
+// --- Time face ---
+// The time is drawn in Oswald Bold, subset to digits and the colon, built
+// at three fixed pixel heights per platform. The number in a font resource
+// name is its nominal pixel height, which is also its line height, so the
+// same value doubles as the layout metric.
+//
+// Sizes are chosen so the widest string ("23:59") clears the display width
+// -- on the round platforms, the chord at the top of the digits rather than
+// the full diameter -- and so the tallest glyph stays inside the platform's
+// MAX_FONT_GLYPH_SIZE budget (256 bytes, 512 on emery/gabbro).
+#if PBL_DISPLAY_WIDTH >= 260          // gabbro: 260x260 round
+  #define TIME_FONT_ID_S  RESOURCE_ID_FONT_DUNE_64
+  #define TIME_FONT_ID_M  RESOURCE_ID_FONT_DUNE_76
+  #define TIME_FONT_ID_L  RESOURCE_ID_FONT_DUNE_88
+  static const uint8_t TIME_FONT_H[3]   = {64, 76, 88};
+  static const uint8_t TIME_FONT_TOP[3] = {44, 42, 40};
+  #define DATE_FONT_KEY   FONT_KEY_GOTHIC_28_BOLD
+  #define DATE_H          32
+  #define AMPM_FONT_KEY   FONT_KEY_GOTHIC_24_BOLD
+  #define AMPM_H          26
+  #define EDGE_INSET      34
+#elif PBL_DISPLAY_WIDTH >= 200        // emery: 200x228
+  #define TIME_FONT_ID_S  RESOURCE_ID_FONT_DUNE_56
+  #define TIME_FONT_ID_M  RESOURCE_ID_FONT_DUNE_68
+  #define TIME_FONT_ID_L  RESOURCE_ID_FONT_DUNE_80
+  static const uint8_t TIME_FONT_H[3]   = {56, 68, 80};
+  static const uint8_t TIME_FONT_TOP[3] = {8, 6, 4};
+  #define DATE_FONT_KEY   FONT_KEY_GOTHIC_24_BOLD
+  #define DATE_H          28
+  #define AMPM_FONT_KEY   FONT_KEY_GOTHIC_18_BOLD
+  #define AMPM_H          20
+  #define EDGE_INSET      8
+#elif PBL_DISPLAY_WIDTH >= 180        // chalk: 180x180 round
+  #define TIME_FONT_ID_S  RESOURCE_ID_FONT_DUNE_44
+  #define TIME_FONT_ID_M  RESOURCE_ID_FONT_DUNE_52
+  #define TIME_FONT_ID_L  RESOURCE_ID_FONT_DUNE_60
+  static const uint8_t TIME_FONT_H[3]   = {44, 52, 60};
+  static const uint8_t TIME_FONT_TOP[3] = {26, 24, 24};
+  #define DATE_FONT_KEY   FONT_KEY_GOTHIC_24_BOLD
+  #define DATE_H          28
+  #define AMPM_FONT_KEY   FONT_KEY_GOTHIC_18_BOLD
+  #define AMPM_H          20
+  #define EDGE_INSET      26
+#else                                 // aplite / basalt / diorite: 144x168
+  #define TIME_FONT_ID_S  RESOURCE_ID_FONT_DUNE_40
+  #define TIME_FONT_ID_M  RESOURCE_ID_FONT_DUNE_48
+  #define TIME_FONT_ID_L  RESOURCE_ID_FONT_DUNE_56
+  static const uint8_t TIME_FONT_H[3]   = {40, 48, 56};
+  static const uint8_t TIME_FONT_TOP[3] = {6, 4, 2};
+  #define DATE_FONT_KEY   FONT_KEY_ROBOTO_CONDENSED_21
+  #define DATE_H          24
+  #define AMPM_FONT_KEY   FONT_KEY_GOTHIC_14
+  #define AMPM_H          16
+  #define EDGE_INSET      4
+#endif
+
+// Gap between the bottom of the time's line box and the top of the date
+#define DATE_GAP 2
+
+// Scrim: the sky (and sand, where it reaches) is darkened behind the time
+// and date so the text stays legible against a bright midday sky on the
+// washed-out hardware displays. Full strength from the top of the screen
+// down to the bottom of the text block, then faded out over SCRIM_FADE_DIV
+// of the display height so there is no visible edge.
+#define SCRIM_PEAK 380       // 0-1000, fraction of brightness removed
+#define SCRIM_FADE_DIV 3     // fade distance = H / SCRIM_FADE_DIV
 
 // --- Trig (int64_t intermediates) ---
 
@@ -95,6 +165,18 @@ static int s_nstars;
 
 static int16_t s_ridge[MAX_W];
 static int16_t s_ridge_slope[MAX_W];
+
+static GFont s_time_font;
+static int s_scrim_bot;   // rows at or above this get the full scrim
+static int s_scrim_fade;  // rows over which the scrim fades to nothing
+
+// Scrim strength at a given row, 0 (clear) to SCRIM_PEAK (darkest)
+static int32_t scrim_at(int py) {
+  if (py <= s_scrim_bot) return SCRIM_PEAK;
+  int d = py - s_scrim_bot;
+  if (d >= s_scrim_fade) return 0;
+  return (int32_t)SCRIM_PEAK * (s_scrim_fade - d) / s_scrim_fade;
+}
 
 // --- Dither ---
 static const int8_t BAYER[4][4] = {
@@ -201,6 +283,16 @@ static Col col_lerp(Col a, Col b, int32_t f) {
   };
 }
 
+// Darken a colour by the scrim strength at row py
+static Col col_scrim(Col c, int py) {
+  int32_t s = scrim_at(py);
+  if (s == 0) return c;
+  int32_t k = 1000 - s;
+  return (Col){(int16_t)(c.r * k / 1000),
+               (int16_t)(c.g * k / 1000),
+               (int16_t)(c.b * k / 1000)};
+}
+
 // --- Palette ---
 typedef struct { Col sky_top, sky_bot, sand_dk, sand_lt; } Pal;
 
@@ -277,6 +369,41 @@ static void compute_ridge(int W, int H) {
   s_ridge_slope[W - 1] = s_ridge[W - 1] - s_ridge[W - 2];
 }
 
+// --- Outlined text ---
+// Pebble has no text stroke, so the string is drawn repeatedly in the
+// shadow colour at offsets around the origin before the fill pass. Ring 1
+// gives a 1px outline; ring 2 thickens it to 2px for the larger fonts.
+static const int8_t OUT_DX[16] = {-1, 0, 1,-1, 1,-1, 0, 1,
+                                  -2, 0, 2,-2, 2,-2, 0, 2};
+static const int8_t OUT_DY[16] = {-1,-1,-1, 0, 0, 1, 1, 1,
+                                  -2,-2,-2, 0, 0, 2, 2, 2};
+
+static void draw_outlined(GContext *ctx, const char *txt, GFont font,
+                          GRect box, GTextAlignment align,
+                          GColor fg, GColor bg, int weight) {
+  int n = (weight > 1) ? 16 : 8;
+  graphics_context_set_text_color(ctx, bg);
+  for (int i = 0; i < n; i++) {
+    graphics_draw_text(ctx, txt, font,
+      GRect(box.origin.x + OUT_DX[i], box.origin.y + OUT_DY[i],
+            box.size.w, box.size.h),
+      GTextOverflowModeTrailingEllipsis, align, NULL);
+  }
+  graphics_context_set_text_color(ctx, fg);
+  graphics_draw_text(ctx, txt, font, box,
+    GTextOverflowModeTrailingEllipsis, align, NULL);
+}
+
+// --- Time font ---
+static void load_time_font(void) {
+  static const uint32_t ids[3] = {
+    TIME_FONT_ID_S, TIME_FONT_ID_M, TIME_FONT_ID_L
+  };
+  if (s_time_font) fonts_unload_custom_font(s_time_font);
+  s_time_font = fonts_load_custom_font(
+    resource_get_handle(ids[clamp32(s_time_size, 0, 2)]));
+}
+
 // --- Render ---
 static void canvas_update(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
@@ -290,6 +417,16 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 #else
   int minute = s_day_minute;
 #endif
+
+  // Text block layout. Computed up front because the scene below is drawn
+  // with a scrim keyed to where the text lands.
+  int tsz = clamp32(s_time_size, 0, 2);
+  int time_h = TIME_FONT_H[tsz];
+  int time_top = TIME_FONT_TOP[tsz];
+  int date_top = time_top + time_h + DATE_GAP;
+  s_scrim_bot = date_top + DATE_H / 2;
+  s_scrim_fade = H / SCRIM_FADE_DIV;
+  if (s_scrim_fade < 1) s_scrim_fade = 1;
 
   int32_t alt = sun_altitude(minute, s_day_of_year);
 
@@ -357,13 +494,30 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     // Flat sky: single colour, no gradient, no dithering.
     // Use the midpoint of the sky gradient.
     Col flat_sky = col_lerp(pal.sky_top, pal.sky_bot, 500);
+    int scrim_end = s_scrim_bot + s_scrim_fade;
+    if (scrim_end > max_ridge) scrim_end = max_ridge;
+    // Rows under the scrim still need a per-row colour; the rest is one fill.
+    for (int py = 0; py < scrim_end; py++) {
+      Col s = col_scrim(flat_sky, py);
 #if defined(PBL_COLOR)
-    graphics_context_set_fill_color(ctx,
-      GColorFromRGB(dq(flat_sky.r, 0), dq(flat_sky.g, 0), dq(flat_sky.b, 0)));
+      graphics_context_set_fill_color(ctx,
+        GColorFromRGB(dq(s.r, 0), dq(s.g, 0), dq(s.b, 0)));
 #else
-    graphics_context_set_fill_color(ctx, GColorBlack);
+      (void)s;
+      graphics_context_set_fill_color(ctx, GColorBlack);
 #endif
-    graphics_fill_rect(ctx, GRect(0, 0, W, max_ridge), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(0, py, W, 1), 0, GCornerNone);
+    }
+    if (scrim_end < max_ridge) {
+#if defined(PBL_COLOR)
+      graphics_context_set_fill_color(ctx,
+        GColorFromRGB(dq(flat_sky.r, 0), dq(flat_sky.g, 0), dq(flat_sky.b, 0)));
+#else
+      graphics_context_set_fill_color(ctx, GColorBlack);
+#endif
+      graphics_fill_rect(ctx, GRect(0, scrim_end, W, max_ridge - scrim_end),
+                         0, GCornerNone);
+    }
   } else {
     for (int py = 0; py < max_ridge; py++) {
       int32_t f = (int32_t)py * 1000 / H;
@@ -380,6 +534,8 @@ static void canvas_update(Layer *layer, GContext *ctx) {
         }
       }
 #endif
+
+      sky = col_scrim(sky, py);
 
       GColor prev = dgc(sky.r, sky.g, sky.b, 0, py);
       int rs = 0;
@@ -433,7 +589,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
               int32_t edge_f = clamp32((rad_sq - dist_sq) * 1000 / (rad_sq / 3 + 1), 0, 1000);
               int32_t final_alpha = disc_alpha * edge_f / 1000;
               int32_t sky_f = (int32_t)py * 1000 / H;
-              Col sky_here = col_lerp(pal.sky_top, pal.sky_bot, sky_f);
+              Col sky_here = col_scrim(col_lerp(pal.sky_top, pal.sky_bot, sky_f), py);
               Col blended = col_lerp(sky_here, sun_col, final_alpha);
               graphics_context_set_stroke_color(ctx, dgc(blended.r, blended.g, blended.b, px, py));
               graphics_draw_pixel(ctx, GPoint(px, py));
@@ -484,7 +640,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
                   int32_t edge_f = clamp32((rad_sq - dist_sq) * 1000 / (rad_sq / 3 + 1), 0, 1000);
                   int32_t final_alpha = moon_vis * edge_f / 1000;
                   int32_t sky_f = (int32_t)py * 1000 / H;
-                  Col sky_here = col_lerp(pal.sky_top, pal.sky_bot, sky_f);
+                  Col sky_here = col_scrim(col_lerp(pal.sky_top, pal.sky_bot, sky_f), py);
                   Col blended = col_lerp(sky_here, moon_col, final_alpha);
                   graphics_context_set_stroke_color(ctx, dgc(blended.r, blended.g, blended.b, px, py));
                   graphics_draw_pixel(ctx, GPoint(px, py));
@@ -508,12 +664,14 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     // Flat sand: single colour per row, no per-pixel shading or dithering.
     // Midpoint of the sand palette for a washed-out look.
     Col flat_sand = col_lerp(pal.sand_dk, pal.sand_lt, 600);
-#if defined(PBL_COLOR)
-    GColor sand_gc = GColorFromRGB(dq(flat_sand.r, 0), dq(flat_sand.g, 0), dq(flat_sand.b, 0));
-#else
-    GColor sand_gc = GColorWhite;
-#endif
     for (int py = min_ridge; py < H; py++) {
+      Col fs = col_scrim(flat_sand, py);
+#if defined(PBL_COLOR)
+      GColor sand_gc = GColorFromRGB(dq(fs.r, 0), dq(fs.g, 0), dq(fs.b, 0));
+#else
+      int flum = (fs.r * 3 + fs.g * 6 + fs.b) / 10;
+      GColor sand_gc = (flum > 128) ? GColorWhite : GColorBlack;
+#endif
       for (int px = 0; px < W; px++) {
         if (py >= s_ridge[px]) {
           // Draw a horizontal run from px to end of contiguous sand
@@ -543,6 +701,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 
   for (int py = min_ridge; py < H; py++) {
     int32_t wy = (int32_t)py * 10000 / H;
+    int32_t row_k = 1000 - scrim_at(py);
     for (int px = 0; px < W; px++) {
       int rpx = s_ridge[px];
       if (py < rpx) continue;
@@ -576,12 +735,13 @@ static void canvas_update(Layer *layer, GContext *ctx) {
         int ridge_darken = (1500 - (int)depth) * 40 / 1500;
         remapped -= ridge_darken;
       }
-      remapped = clamp32(remapped, 30, 230);
+      remapped = clamp32(remapped, 30, 230) * row_k / 1000;
       graphics_context_set_stroke_color(ctx, dgc(remapped, remapped, remapped, px, py));
 #else
       int sv = clamp32(sand_val, 130, 255);
       Col sand = col_lerp(pal.sand_dk, pal.sand_lt, (sv - 128) * 1000 / 127);
-      graphics_context_set_stroke_color(ctx, dgc(sand.r, sand.g, sand.b, px, py));
+      graphics_context_set_stroke_color(ctx,
+        dgc(sand.r * row_k / 1000, sand.g * row_k / 1000, sand.b * row_k / 1000, px, py));
 #endif
       graphics_draw_pixel(ctx, GPoint(px, py));
     }
@@ -591,6 +751,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   // Full-quality sand rendering (original per-pixel trig)
   for (int py = min_ridge; py < H; py++) {
     int32_t wy = (int32_t)py * 10000 / H;
+    int32_t row_k = 1000 - scrim_at(py);
     for (int px = 0; px < W; px++) {
       int rpx = s_ridge[px];
       if (py < rpx) continue;
@@ -619,12 +780,13 @@ static void canvas_update(Layer *layer, GContext *ctx) {
         int ridge_darken = (1500 - (int)depth) * 40 / 1500;
         remapped -= ridge_darken;
       }
-      remapped = clamp32(remapped, 30, 230);
+      remapped = clamp32(remapped, 30, 230) * row_k / 1000;
       graphics_context_set_stroke_color(ctx, dgc(remapped, remapped, remapped, px, py));
 #else
       int sv = clamp32(sand_val, 130, 255);
       Col sand = col_lerp(pal.sand_dk, pal.sand_lt, (sv - 128) * 1000 / 127);
-      graphics_context_set_stroke_color(ctx, dgc(sand.r, sand.g, sand.b, px, py));
+      graphics_context_set_stroke_color(ctx,
+        dgc(sand.r * row_k / 1000, sand.g * row_k / 1000, sand.b * row_k / 1000, px, py));
 #endif
       graphics_draw_pixel(ctx, GPoint(px, py));
     }
@@ -661,7 +823,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
       if (sy >= 0 && sy < H && sx >= 0 && sx < W && sy < s_ridge[sx]) {
         uint32_t th = (uint32_t)(i * 7919 + s_total_minutes * 3);
         int flicker = 850 + (int)(((th * 2654435761u) >> 24) % 150);
-        Col sc = STARCOL[s_star_type[i]];
+        Col sc = col_scrim(STARCOL[s_star_type[i]], sy);
 #if defined(PBL_COLOR)
         int sr = clamp32(sc.r * star_vis / 1000 * flicker / 1000, 0, 255);
         int sg = clamp32(sc.g * star_vis / 1000 * flicker / 1000, 0, 255);
@@ -680,21 +842,17 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   }
 
   // --- Text colours ---
-  // Bright yellow by day, light grey at night. The 8-direction dark
-  // outline provides contrast against any background.
+  // Warm cream by day, near-white at night. Both sit at the top of the
+  // display's luminance range, which is what carries on the real e-paper
+  // panel; the dark outline and the scrim do the rest of the work.
 #if defined(PBL_COLOR)
-  Col tc = (alt < -5000) ? (Col){220, 220, 230} : (Col){255, 240, 120};
+  Col tc = (alt < -5000) ? (Col){250, 250, 255} : (Col){255, 246, 205};
   GColor text_col = dgc(tc.r, tc.g, tc.b, 0, 0);
   GColor shadow_col = GColorBlack;
 #else
   GColor text_col = GColorWhite;
   GColor shadow_col = GColorBlack;
 #endif
-
-  // Offsets for text shadow (8-direction outline for readability)
-  static const int shd_dx[] = {-1, 0, 1, -1, 1, -1, 0, 1};
-  static const int shd_dy[] = {-1,-1,-1,  0, 0,  1, 1, 1};
-  static const int shd_n = 8;
 
   // --- Time ---
   static char tbuf[10];
@@ -712,62 +870,33 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   }
 #endif
 
-  GFont font = fonts_get_system_font(FONT_KEY_BITHAM_42_LIGHT);
-  int ty = PBL_IF_ROUND_ELSE(20, 6);
-  GRect time_rect = GRect(0, ty, W, 50);
+  // Small sizes get a 1px outline, larger ones 2px, so the outline stays
+  // proportional to the stroke weight of the digits.
+  int outline = (time_h >= 56) ? 2 : 1;
 
-  graphics_context_set_text_color(ctx, shadow_col);
-  for (int si = 0; si < shd_n; si++) {
-    graphics_draw_text(ctx, tbuf, font,
-      GRect(time_rect.origin.x + shd_dx[si], time_rect.origin.y + shd_dy[si],
-            time_rect.size.w, time_rect.size.h),
-      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  }
-  graphics_context_set_text_color(ctx, text_col);
-  graphics_draw_text(ctx, tbuf, font, time_rect,
-    GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-
-  int info_y = ty + 44;
-
-  // AM/PM indicator for 12h mode (inline with time)
-#if !DEBUG_FAST_FORWARD
-  if (!clock_is_24h_style()) {
-    static char ampmbuf[3];
-    strftime(ampmbuf, sizeof(ampmbuf), "%p", &s_time);
-    GFont ampm_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
-    GRect ampm_rect = GRect(W / 2 + 42, ty + 32, 30, 16);
-
-    graphics_context_set_text_color(ctx, shadow_col);
-    for (int si = 0; si < shd_n; si++) {
-      graphics_draw_text(ctx, ampmbuf, ampm_font,
-        GRect(ampm_rect.origin.x + shd_dx[si], ampm_rect.origin.y + shd_dy[si],
-              ampm_rect.size.w, ampm_rect.size.h),
-        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-    }
-    graphics_context_set_text_color(ctx, text_col);
-    graphics_draw_text(ctx, ampmbuf, ampm_font, ampm_rect,
-      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  }
-#endif
+  draw_outlined(ctx, tbuf, s_time_font, GRect(0, time_top, W, time_h + 8),
+                GTextAlignmentCenter, text_col, shadow_col, outline);
 
   // Date
 #if !DEBUG_FAST_FORWARD
   {
     static char dbuf[16];
     strftime(dbuf, sizeof(dbuf), "%a %e %b", &s_time);
-    GFont date_font = fonts_get_system_font(FONT_KEY_ROBOTO_CONDENSED_21);
-    GRect date_rect = GRect(0, info_y, W, 28);
+    GFont date_font = fonts_get_system_font(DATE_FONT_KEY);
+    draw_outlined(ctx, dbuf, date_font, GRect(0, date_top, W, DATE_H + 6),
+                  GTextAlignmentCenter, text_col, shadow_col, 1);
+  }
 
-    graphics_context_set_text_color(ctx, shadow_col);
-    for (int si = 0; si < shd_n; si++) {
-      graphics_draw_text(ctx, dbuf, date_font,
-        GRect(date_rect.origin.x + shd_dx[si], date_rect.origin.y + shd_dy[si],
-              date_rect.size.w, date_rect.size.h),
-        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-    }
-    graphics_context_set_text_color(ctx, text_col);
-    graphics_draw_text(ctx, dbuf, date_font, date_rect,
-      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  // AM/PM indicator for 12h mode. The time itself is too wide to sit
+  // alongside at these sizes, so it goes on the date row, right-aligned.
+  if (!clock_is_24h_style()) {
+    static char ampmbuf[3];
+    strftime(ampmbuf, sizeof(ampmbuf), "%p", &s_time);
+    GFont ampm_font = fonts_get_system_font(AMPM_FONT_KEY);
+    int ampm_y = date_top + (DATE_H - AMPM_H) / 2;
+    draw_outlined(ctx, ampmbuf, ampm_font,
+                  GRect(0, ampm_y, W - EDGE_INSET, AMPM_H + 6),
+                  GTextAlignmentRight, text_col, shadow_col, 1);
   }
 #endif
 
@@ -833,6 +962,7 @@ static void window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(root);
   init_stars(bounds.size.w, bounds.size.h);
+  load_time_font();
   s_canvas = layer_create(bounds);
   layer_set_update_proc(s_canvas, canvas_update);
   layer_add_child(root, s_canvas);
@@ -840,11 +970,16 @@ static void window_load(Window *window) {
 
 static void window_unload(Window *window) {
   layer_destroy(s_canvas);
+  if (s_time_font) {
+    fonts_unload_custom_font(s_time_font);
+    s_time_font = NULL;
+  }
 }
 
 // --- AppMessage ---
 extern uint32_t MESSAGE_KEY_LAT;
 extern uint32_t MESSAGE_KEY_LON;
+extern uint32_t MESSAGE_KEY_TIMESIZE;
 
 static void inbox_received_handler(DictionaryIterator *iter, void *context) {
   Tuple *lat_tuple = dict_find(iter, MESSAGE_KEY_LAT);
@@ -864,6 +999,15 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
     persist_write_int(PERSIST_KEY_LON, s_lon);
     update_lon_correction();
   }
+  Tuple *ts_tuple = dict_find(iter, MESSAGE_KEY_TIMESIZE);
+  if (ts_tuple) {
+    int32_t ts = clamp32(ts_tuple->value->int32, 0, 2);
+    if (ts != s_time_size) {
+      s_time_size = ts;
+      load_time_font();
+    }
+    persist_write_int(PERSIST_KEY_TIMESIZE, s_time_size);
+  }
   layer_mark_dirty(s_canvas);
 }
 
@@ -872,14 +1016,8 @@ static void inbox_dropped_handler(AppMessageResult reason, void *context) {
 }
 
 static void init(void) {
-  s_window = window_create();
-  window_set_background_color(s_window, GColorBlack);
-  window_set_window_handlers(s_window, (WindowHandlers){
-    .load = window_load, .unload = window_unload,
-  });
-  window_stack_push(s_window, true);
-
-  // Load persisted location
+  // Settings are read before the window is pushed: window_load picks the
+  // time font from s_time_size.
   if (persist_exists(PERSIST_KEY_LAT)) {
     s_lat = persist_read_int(PERSIST_KEY_LAT);
     if (s_lat < -90 || s_lat > 90) s_lat = DEFAULT_LAT;
@@ -888,7 +1026,18 @@ static void init(void) {
     s_lon = persist_read_int(PERSIST_KEY_LON);
     if (s_lon < -180 || s_lon > 180) s_lon = DEFAULT_LON;
   }
+  if (persist_exists(PERSIST_KEY_TIMESIZE)) {
+    s_time_size = persist_read_int(PERSIST_KEY_TIMESIZE);
+    if (s_time_size < 0 || s_time_size > 2) s_time_size = DEFAULT_TIMESIZE;
+  }
   update_lon_correction();
+
+  s_window = window_create();
+  window_set_background_color(s_window, GColorBlack);
+  window_set_window_handlers(s_window, (WindowHandlers){
+    .load = window_load, .unload = window_unload,
+  });
+  window_stack_push(s_window, true);
 
   // AppMessage for config page
   app_message_register_inbox_received(inbox_received_handler);
