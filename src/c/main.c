@@ -948,8 +948,13 @@ static void canvas_update(Layer *layer, GContext *ctx) {
       int32_t sw = cs * s_decay[u] / 1000;
 
       int32_t dhdz = s_flank[u] + SWELL_AU * sw / 1000;
+      // Note the sign. Screen y grows downwards, so a crest that climbs to
+      // the right has a *falling* s_ridge, and the ground it stands on rises
+      // to the right. Get this backwards and every slope is lit from the
+      // wrong side: the face towards the sun goes dark and the one away from
+      // it lights up.
       int32_t dhdx = SWELL_AX * sw / 1000
-                   + dhdz * s_ridge_slope[px] * CREST_TILT / 100000;
+                   - dhdz * s_ridge_slope[px] * CREST_TILT / 100000;
 
       int32_t rel = (int32_t)(((int64_t)l_x * dhdx + (int64_t)l_z * dhdz)
                               / 1000);
