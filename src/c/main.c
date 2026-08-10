@@ -12,7 +12,7 @@
 #define DEFAULT_LAT 25
 #define DEFAULT_LON -6
 #define DEFAULT_TIMESIZE 1 // 0 = small, 1 = medium, 2 = large
-#define DEFAULT_WIND 2     // see WIND_SCALE below; 2 keeps the v1.1 pace
+#define DEFAULT_WIND 2     // see WIND_SCALE below
 #define PERSIST_KEY_LAT 0
 #define PERSIST_KEY_LON 1
 #define PERSIST_KEY_TIMESIZE 2
@@ -25,16 +25,21 @@ static int32_t s_wind = DEFAULT_WIND;
 
 // How fast the dunes drift and reshape, as a permille multiplier on the
 // original rate. The dominant ridge wave takes about 5 hours to travel a
-// full cycle at 1000, so the ladder runs from roughly a day and a half at
-// Calm down to under an hour at Haboob.
+// full cycle at 1000.
 //
-//   0 Calm       ~41 hours
-//   1 Harmattan  ~15 hours
-//   2 Sirocco    ~5 hours   (the v1.1 pace, and the default)
-//   3 Shamal     ~2 hours
-//   4 Haboob     ~50 minutes
+// The top of the ladder is bounded by the redraw interval rather than by
+// taste: the watchface only repaints once a minute, so anything quicker than
+// a couple of pixels of drift per repaint stops reading as wind and starts
+// reading as the display glitching.
+//
+//                full cycle   moved per day   drift per redraw
+//   0 Calm         8.6 days             12%            0.03 px
+//   1 Harmattan    2.7 days             37%            0.08 px
+//   2 Sirocco        20.5 h            117%            0.25 px
+//   3 Shamal          6.5 h            370%            0.80 px
+//   4 Haboob          2.1 h           1169%            2.53 px
 #define WIND_LEVELS 5
-static const uint16_t WIND_SCALE[WIND_LEVELS] = {125, 333, 1000, 2500, 6000};
+static const uint16_t WIND_SCALE[WIND_LEVELS] = {25, 79, 250, 791, 2500};
 
 // --- Settings ---
 #define BT_VIBRATE true

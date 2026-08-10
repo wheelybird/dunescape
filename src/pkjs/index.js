@@ -96,11 +96,11 @@ Pebble.addEventListener('webviewclosed', function(e) {
 // once a minute, so the landscape moves between glances, not before your
 // eyes.
 var WINDS = [
-  ['0', 'Calm', 'a full change of shape takes about a day and a half'],
-  ['1', 'Harmattan', 'about 15 hours'],
-  ['2', 'Sirocco', 'about 5 hours'],
-  ['3', 'Shamal', 'about 2 hours'],
-  ['4', 'Haboob', 'about 50 minutes']
+  ['0', 'Calm', 'a full change of shape takes about 8 days'],
+  ['1', 'Harmattan', 'about 3 days'],
+  ['2', 'Sirocco', 'about 20 hours'],
+  ['3', 'Shamal', 'about 6 hours'],
+  ['4', 'Haboob', 'about 2 hours']
 ];
 
 function windOptions(currentWind) {
@@ -190,9 +190,8 @@ function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
     '<div class="note">How quickly the dunes drift and change shape. The ',
     'watchface redraws once a minute to spare the battery, so you catch the ',
     'landscape having moved between glances rather than moving as you ',
-    'watch. At Calm you would be hard pressed to spot a change within the ',
-    'hour; at Haboob each redraw steps the dunes along by a visible ',
-    'amount.</div>',
+    'watch. At Calm the dunes shift only slightly over a whole day; at ',
+    'Haboob each redraw steps them along by a couple of pixels.</div>',
     '</div>',
     '',
     '<hr>',

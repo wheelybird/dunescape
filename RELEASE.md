@@ -87,23 +87,24 @@ are now a single path.
 The dunes drift and change shape over time, and how fast they do it is now
 a setting, named after real desert winds:
 
-| | A full change of shape takes |
-|---|---|
-| Calm | about a day and a half |
-| Harmattan | about 15 hours |
-| Sirocco | about 5 hours |
-| Shamal | about 2 hours |
-| Haboob | about 50 minutes |
+| | A full change of shape takes | The crest moves, over a day |
+|---|---|---|
+| Calm | about 8 days | 16px |
+| Harmattan | about 3 days | 42px |
+| Sirocco | about 20 hours | a full sweep |
+| Shamal | about 6 hours | several sweeps |
+| Haboob | about 2 hours | several sweeps |
 
-Sirocco is the default and matches the pace in v1.1, so nothing changes
-unless you pick something else. At Calm you would be hard pressed to spot a
-change within the hour, but the landscape has visibly moved on by the next
-day.
+Sirocco is the default. The whole ladder is slower than v1.1, which drifted
+at roughly four times that -- faster than a landscape this size wants to
+move.
 
 None of this is something you can watch happening. The watchface redraws
 once a minute, which is what keeps it off the battery, so the dunes move
-between glances rather than before your eyes -- at Haboob each redraw steps
-them along by a visible amount rather than sliding.
+between glances rather than before your eyes. That also sets the top of the
+ladder: past about two pixels of drift per redraw the movement stops
+reading as wind and starts reading as the display glitching, which is where
+Haboob sits.
 
 The dunes now also follow the clock rather than counting from when the
 watchface was loaded, so their shape carries over instead of snapping back
