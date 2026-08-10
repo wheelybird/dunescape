@@ -46,12 +46,6 @@ static const uint16_t WIND_SCALE[WIND_LEVELS] = {125, 333, 1000, 2500, 6000};
 #define FEAT_MOON_DISC    1
 #define FEAT_HORIZON_GLOW PBL_IF_COLOR_ELSE(1, 0)
 
-// Fast sand rendering: precomputes trig per column and skips per-pixel
-// np_sin in the shadow calculation, using a linear approximation instead.
-// Reduces render time significantly at the cost of very slightly less
-// accurate shadow ripples. Set to 0 for full-quality rendering.
-#define FEAT_FAST_SAND 1
-
 // Sun/moon disc sizing
 #define DISC_RADIUS_BASE 6
 // Moon phase offset is now computed dynamically from the real lunar cycle
@@ -183,6 +177,7 @@ static int16_t s_ridge[MAX_W];
 static int16_t s_ridge_slope[MAX_W];
 
 static GFont s_time_font;
+static int32_t s_dune_phase; // wind-driven drift of the dune surface
 static int s_scrim_bot;   // rows at or above this get the full scrim
 static int s_scrim_fade;  // rows over which the scrim fades to nothing
 
@@ -192,6 +187,87 @@ static int32_t scrim_at(int py) {
   int d = py - s_scrim_bot;
   if (d >= s_scrim_fade) return 0;
   return (int32_t)SCRIM_PEAK * (s_scrim_fade - d) / s_scrim_fade;
+}
+
+// --- Dune surface ---
+// The sand is a lit heightfield, not a flat wash with a ripple painted on.
+// Height is a sum of plane waves over a ground plane:
+//
+//   h(X, Z) = SUM  A[i] * sin( F[i]*Z + G[i]*X + drift )
+//
+// Z is distance from the viewer and X is world-lateral. Two waves of slightly
+// different heading sum into the scalloped, crescent-edged crests of a
+// barchanoid ridge field; the third is fine ripple detail.
+//
+// Because each phase is linear in world position, and world position along a
+// screen row is itself linear in the pixel index, the phase advances by a
+// constant step across a row. So the inner loop needs no trig at all: one
+// table lookup and a couple of multiplies per wave. Both partial derivatives
+// share the same cosine, which is what makes the normal cheap.
+#define DUNE_WAVES 3
+#define DUNE_PHASE_BITS 16          // phase is in 1/65536 of a turn
+#define DUNE_FOCAL 400              // world units per screen pixel at Z = 1
+// Z = DUNE_ZK / (depth + DUNE_ZD0). ZD0 is large on purpose: a small one
+// sends Z to infinity at the skyline and packs dozens of crests into two or
+// three rows, which aliases into horizontal streaks.
+#define DUNE_ZK 6000000
+#define DUNE_ZD0 2500
+#define DUNE_RELIEF 1600            // how hard the relief bites into the light
+#define DUNE_KEY 350                // weight of the flat-ground term
+#define DUNE_AMBIENT 130            // floor, so lee faces are dark but not flat
+#define DUNE_HAZE 200               // aerial perspective at the skyline
+
+// Phase rate per unit of world Z and world X. The crests are deliberately
+// angled rather than square to the view: ridges running exactly left-right
+// are lit flat at sunrise and sunset, when the light comes along them, which
+// is precisely when the shadows should be at their longest.
+static const int16_t DUNE_F[DUNE_WAVES] = { 170,  140, 300 };
+static const int16_t DUNE_G[DUNE_WAVES] = { 100, -115, 400 };
+// Surface gradient contributions, A[i]*G[i] and A[i]*F[i], scaled so the
+// summed slope lands in roughly +/-1000. The ratio between the two carries
+// the shape of the surface, so they share a divisor.
+static const int16_t DUNE_AG[DUNE_WAVES] = { 313, -252, 200 };
+static const int16_t DUNE_AF[DUNE_WAVES] = { 531,  306, 150 };
+// How fast each wave migrates with the wind, relative to the ridge drift
+static const uint8_t DUNE_DRIFT[DUNE_WAVES] = { 1, 1, 3 };
+
+static const int16_t SIN_LUT[256] = {
+      0,    25,    49,    74,    98,   122,   147,   171,
+    195,   219,   243,   267,   290,   314,   337,   360,
+    383,   405,   428,   450,   471,   493,   514,   535,
+    556,   576,   596,   615,   634,   653,   672,   690,
+    707,   724,   741,   757,   773,   788,   803,   818,
+    831,   845,   858,   870,   882,   893,   904,   914,
+    924,   933,   942,   950,   957,   964,   970,   976,
+    981,   985,   989,   992,   995,   997,   999,  1000,
+   1000,  1000,   999,   997,   995,   992,   989,   985,
+    981,   976,   970,   964,   957,   950,   942,   933,
+    924,   914,   904,   893,   882,   870,   858,   845,
+    831,   818,   803,   788,   773,   757,   741,   724,
+    707,   690,   672,   653,   634,   615,   596,   576,
+    556,   535,   514,   493,   471,   450,   428,   405,
+    383,   360,   337,   314,   290,   267,   243,   219,
+    195,   171,   147,   122,    98,    74,    49,    25,
+      0,   -25,   -49,   -74,   -98,  -122,  -147,  -171,
+   -195,  -219,  -243,  -267,  -290,  -314,  -337,  -360,
+   -383,  -405,  -428,  -450,  -471,  -493,  -514,  -535,
+   -556,  -576,  -596,  -615,  -634,  -653,  -672,  -690,
+   -707,  -724,  -741,  -757,  -773,  -788,  -803,  -818,
+   -831,  -845,  -858,  -870,  -882,  -893,  -904,  -914,
+   -924,  -933,  -942,  -950,  -957,  -964,  -970,  -976,
+   -981,  -985,  -989,  -992,  -995,  -997,  -999, -1000,
+  -1000, -1000,  -999,  -997,  -995,  -992,  -989,  -985,
+   -981,  -976,  -970,  -964,  -957,  -950,  -942,  -933,
+   -924,  -914,  -904,  -893,  -882,  -870,  -858,  -845,
+   -831,  -818,  -803,  -788,  -773,  -757,  -741,  -724,
+   -707,  -690,  -672,  -653,  -634,  -615,  -596,  -576,
+   -556,  -535,  -514,  -493,  -471,  -450,  -428,  -405,
+   -383,  -360,  -337,  -314,  -290,  -267,  -243,  -219,
+   -195,  -171,  -147,  -122,   -98,   -74,   -49,   -25,
+};
+
+static int32_t lut_cos(int32_t phase) {
+  return SIN_LUT[((phase >> (DUNE_PHASE_BITS - 8)) + 64) & 0xFF];
 }
 
 // --- Dither ---
@@ -321,16 +397,18 @@ static Pal get_pal(int32_t alt) {
   Col NB = {(int16_t)(10 + mi * 10 / 1000),
             (int16_t)(10 + mi * 10 / 1000),
             (int16_t)(40 + mi * 15 / 1000)};
-  Col ND = {(int16_t)(50 + mi * 50 / 1000),
-            (int16_t)(55 + mi * 50 / 1000),
-            (int16_t)(65 + mi * 50 / 1000)};
-  Col NL = {(int16_t)(100 + mi * 60 / 1000),
-            (int16_t)(105 + mi * 60 / 1000),
-            (int16_t)(120 + mi * 60 / 1000)};
+  Col ND = {(int16_t)(26 + mi * 34 / 1000),
+            (int16_t)(29 + mi * 34 / 1000),
+            (int16_t)(38 + mi * 38 / 1000)};
+  Col NL = {(int16_t)(92 + mi * 68 / 1000),
+            (int16_t)(96 + mi * 68 / 1000),
+            (int16_t)(112 + mi * 68 / 1000)};
   Col ST = {60,20,60},   SB = {255,120,60};
-  Col SD = {120,90,20},  SL = {255,210,110};
+  Col SD = {70,42,18},   SL = {255,205,105};
   Col DT = {30,100,200}, DB = {150,210,255};
-  Col DD = {190,170,60}, DL = {255,245,170};
+  // The lit and shaded ends are deliberately far apart: each channel only has
+  // four levels, so a narrow range collapses to a single step once dithered.
+  Col DD = {105,72,12},  DL = {255,246,178};
 
   if (alt < -12000)
     return (Pal){NT, NB, ND, NL};
@@ -387,6 +465,10 @@ static void compute_ridge(int W, int H) {
   // been up, or how fast the wind is set.
   int32_t p1 = (int32_t)((tm * 20400 * scale / 1000) % 6283000);
   int32_t p2 = (int32_t)((tm * 10200 * scale / 1000) % 6283000);
+
+  // The dune surface migrates with the same wind, a full cycle in about the
+  // same time the skyline takes to travel one of its own.
+  s_dune_phase = (int32_t)((tm * 240 * scale / 1000) % 65536);
 
   for (int px = 0; px < W; px++) {
     int32_t wx = (int32_t)px * 10000 / W;
@@ -548,8 +630,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   int band_top = time_top - 2;
   int band_bot = date_top + DATE_H + 2;
   s_scrim_bot = date_top + DATE_H / 2;
-  s_scrim_fade = H / SCRIM_FADE_DIV;
-  if (s_scrim_fade < 1) s_scrim_fade = 1;
+  s_scrim_fade = H / SCRIM_FADE_DIV;   // provisional; retuned to the horizon
 
   int32_t alt = sun_altitude(minute, s_day_of_year);
 
@@ -563,19 +644,35 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   Pal pal = get_pal(alt);
   compute_ridge(W, H);
 
-  // Shadow/slope intensity: peaks near horizon for dramatic low-angle
-  // shadows at sunrise/sunset, moderate at midday (overhead), dim at night.
-  // Night brightness varies with moon phase (new moon=dark, full moon=moonlit).
-  int32_t light_mod;
-  if (alt < -12000) {
-    light_mod = 100 + s_moon_illum * 400 / 1000;
-  } else if (alt < 0) {
-    int32_t night_floor = 100 + s_moon_illum * 400 / 1000;
-    light_mod = night_floor + (alt + 12000) * (3000 - night_floor) / 12000;
-  } else if (alt < 15000)
-    light_mod = 3000 - alt * 2000 / 15000;
-  else
-    light_mod = 1000;
+  // Light direction, as a unit-ish vector in (lateral, up, into-screen).
+  // The azimuth is the hour angle, which is what places the disc on screen,
+  // so the shading and the visible sun agree. After sunset the moon takes
+  // over: same path half a turn away, dimmed by its phase.
+  int32_t ha = (minute - 720 + s_lon_correction) * 250;
+  int32_t l_alt, l_ha, l_strength;
+  if (alt > 0) {
+    l_alt = alt;
+    l_ha = ha;
+    l_strength = 1000;
+  } else {
+    l_alt = -alt;
+    l_ha = ha + 180000;
+    l_strength = 120 + s_moon_illum * 480 / 1000;
+    // Fade between the two through twilight rather than switching abruptly
+    if (alt > -6000) {
+      int32_t f = (-alt) * 1000 / 6000;
+      l_strength = 1000 - (1000 - l_strength) * f / 1000;
+    }
+  }
+  int32_t l_up = fp_sin(l_alt);
+  // Floor the horizontal component. A truly overhead sun lights every face
+  // equally and the relief vanishes at the brightest part of the day, which
+  // is accurate and looks like nothing at all.
+  int32_t l_horiz = fp_cos(l_alt);
+  if (l_horiz < 450) l_horiz = 450;
+  int32_t l_x = (int32_t)((int64_t)l_horiz * fp_sin(l_ha) / 1000);
+  int32_t l_z = (int32_t)((int64_t)l_horiz * fp_cos(l_ha) / 1000);
+  int32_t relief = DUNE_RELIEF * l_strength / 1000;
 
   // Low battery indicator: when battery <= 20%, render the scene in flat
   // colours with no dithering -- solid sky and solid dunes, as if the
@@ -586,6 +683,12 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   int32_t ridge_sum = 0;
   for (int px = 0; px < W; px++) ridge_sum += s_ridge[px];
   int avg_ridge = (int)(ridge_sum / W);
+
+  // Fade the scrim out exactly at the skyline. It is there to darken sky
+  // behind the text, and a tail running on into the sand only greys out the
+  // dunes, which is where the relief now lives.
+  s_scrim_fade = avg_ridge - s_scrim_bot;
+  if (s_scrim_fade < H / 8) s_scrim_fade = H / 8;
 
   // --- Sky ---
   int max_ridge = 0;
@@ -786,114 +889,73 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     }
   } else {
 
-#if FEAT_FAST_SAND
-  // Precompute per-column values to avoid trig in the inner loop
-  static int16_t col_wx[MAX_W];       // world x (0-10000)
-  static int16_t col_warp_sin[MAX_W]; // np_sin(wx * 250 / 1000)
-  static int16_t col_base_sin[MAX_W]; // np_sin(wx - sx_w) for shadow base
-  static int16_t col_base_cos[MAX_W]; // np_cos(wx - sx_w) for shadow delta
-  for (int px = 0; px < W; px++) {
-    int32_t wx = (int32_t)px * 10000 / W;
-    col_wx[px] = (int16_t)wx;
-    col_warp_sin[px] = (int16_t)(np_sin(wx * 250 / 1000));
-    // Base shadow at this column (depth=0 approximation)
-    col_base_sin[px] = (int16_t)(np_sin(wx - sx_w));
-    col_base_cos[px] = (int16_t)(np_cos(wx - sx_w));
-  }
+  // Shade the surface: dot the light against the normal of the heightfield,
+  // n = (-dh/dX, 1, -dh/dZ). No normalisation -- steeper faces run brighter
+  // and darker than they strictly should, which is the whole point on a
+  // display with four levels per channel.
+  int32_t avg_ridge_wy = (int32_t)avg_ridge * 10000 / H;
+  int32_t theta[DUNE_WAVES], step[DUNE_WAVES];
 
   for (int py = min_ridge; py < H; py++) {
     int32_t wy = (int32_t)py * 10000 / H;
     int32_t row_k = 1000 - scrim_at(py);
+
+    // Distance to this row, measured off the mean skyline so that the ground
+    // plane stays flat and the ridge line is just where sand meets sky.
+    int32_t d = wy - avg_ridge_wy;
+    if (d < 60) d = 60;
+    int32_t zw = DUNE_ZK / (d + DUNE_ZD0);
+
+    for (int i = 0; i < DUNE_WAVES; i++) {
+      step[i] = DUNE_G[i] * zw / DUNE_FOCAL;
+      theta[i] = DUNE_F[i] * zw + s_dune_phase * DUNE_DRIFT[i]
+                 - step[i] * (W / 2);
+    }
+
+    // Aerial perspective: the far sand washes towards the horizon sky
+    int32_t haze = (d < 700) ? (700 - d) * DUNE_HAZE / 700 : 0;
+
     for (int px = 0; px < W; px++) {
       int rpx = s_ridge[px];
-      if (py < rpx) continue;
+      if (py < rpx) {
+        for (int i = 0; i < DUNE_WAVES; i++) theta[i] += step[i];
+        continue;
+      }
 
-      int32_t wx = col_wx[px];
-      int32_t depth = wy - (int32_t)rpx * 10000 / H;
+      int32_t sx = 0, sz = 0;
+      for (int i = 0; i < DUNE_WAVES; i++) {
+        int32_t c = lut_cos(theta[i]);
+        sx += DUNE_AG[i] * c / 1000;
+        sz += DUNE_AF[i] * c / 1000;
+        theta[i] += step[i];
+      }
 
-      // Warped x offset: depth * 0.6 * sin(wx * 0.25)
-      int32_t warp_offset = (int32_t)((int64_t)depth * 600 / 1000 * col_warp_sin[px] / 1000);
-
-      // Shadow: approximate np_sin(warped_x - sx_w) using Taylor-ish expansion
-      // around the base column value. warped_x = wx + warp_offset, so
-      // sin(warped_x - sx_w) ~= sin(wx - sx_w) + cos(wx - sx_w) * warp_offset/10000
-      int32_t approx_sin = col_base_sin[px]
-        + (int32_t)((int64_t)col_base_cos[px] * warp_offset / 10000);
-      int32_t shadow = (int32_t)((int64_t)approx_sin * 40 * light_mod / 1000000);
-      int32_t sand_val = 190 + depth * 8 / 1000 + shadow;
-
-      int32_t sign_sx = (wx > sx_w) ? 1 : -1;
-      int32_t slip = (int32_t)((int64_t)s_ridge_slope[px] * sign_sx * 55 * light_mod / 100000);
-      if (slip > 0) sand_val -= slip;
-
-      int32_t haze = depth * 5 / 1000;
-      if (haze > 20) haze = 20;
-      sand_val += haze;
+      int32_t rel = (int32_t)(((int64_t)l_x * sx + (int64_t)l_z * sz) / 1000);
+      // The flat-ground term is held well below full weight, or an overhead
+      // sun floods every face to the top of the palette and the relief
+      // disappears exactly when the sand is brightest.
+      int32_t lit = clamp32(l_up * DUNE_KEY / 1000 - rel * relief / 1000,
+                            -1000, 1000);
+      int32_t f = DUNE_AMBIENT + (lit + 1000) * (1000 - DUNE_AMBIENT) / 2000;
 
 #if defined(PBL_BW)
-      int sv = clamp32(sand_val, 130, 255);
-      int remapped = 50 + (sv - 130) * 180 / 125;
-      if (depth < 1500) {
-        int ridge_darken = (1500 - (int)depth) * 40 / 1500;
-        remapped -= ridge_darken;
-      }
-      remapped = clamp32(remapped, 30, 230) * row_k / 1000;
-      graphics_context_set_stroke_color(ctx, dgc(remapped, remapped, remapped, px, py));
+      // Narrower range than the colour path: one bit per pixel only dithers
+      // usefully near mid-grey, and the extremes go to solid blocks.
+      int grey = 58 + f * 148 / 1000;
+      if (haze) grey += (200 - grey) * haze / 1000;
+      grey = grey * row_k / 1000;
+      graphics_context_set_stroke_color(ctx, dgc(grey, grey, grey, px, py));
 #else
-      int sv = clamp32(sand_val, 130, 255);
-      Col sand = col_lerp(pal.sand_dk, pal.sand_lt, (sv - 128) * 1000 / 127);
+      Col sand = col_lerp(pal.sand_dk, pal.sand_lt, f);
+      if (haze) sand = col_lerp(sand, pal.sky_bot, haze);
       graphics_context_set_stroke_color(ctx,
-        dgc(sand.r * row_k / 1000, sand.g * row_k / 1000, sand.b * row_k / 1000, px, py));
+        dgc(sand.r * row_k / 1000, sand.g * row_k / 1000,
+            sand.b * row_k / 1000, px, py));
 #endif
       graphics_draw_pixel(ctx, GPoint(px, py));
     }
   }
 
-#else
-  // Full-quality sand rendering (original per-pixel trig)
-  for (int py = min_ridge; py < H; py++) {
-    int32_t wy = (int32_t)py * 10000 / H;
-    int32_t row_k = 1000 - scrim_at(py);
-    for (int px = 0; px < W; px++) {
-      int rpx = s_ridge[px];
-      if (py < rpx) continue;
-
-      int32_t wx = (int32_t)px * 10000 / W;
-      int32_t depth = wy - (int32_t)rpx * 10000 / H;
-
-      int32_t warp_arg = wx * 250 / 1000;
-      int32_t warped_x = wx + (int32_t)((int64_t)depth * 600 / 1000 * np_sin(warp_arg) / 1000);
-
-      int32_t shadow = (int32_t)((int64_t)np_sin(warped_x - sx_w) * 40 * light_mod / 1000000);
-      int32_t sand_val = 190 + depth * 8 / 1000 + shadow;
-
-      int32_t sign_sx = (wx > sx_w) ? 1 : -1;
-      int32_t slip = (int32_t)((int64_t)s_ridge_slope[px] * sign_sx * 55 * light_mod / 100000);
-      if (slip > 0) sand_val -= slip;
-
-      int32_t haze = depth * 5 / 1000;
-      if (haze > 20) haze = 20;
-      sand_val += haze;
-
-#if defined(PBL_BW)
-      int sv = clamp32(sand_val, 130, 255);
-      int remapped = 50 + (sv - 130) * 180 / 125;
-      if (depth < 1500) {
-        int ridge_darken = (1500 - (int)depth) * 40 / 1500;
-        remapped -= ridge_darken;
-      }
-      remapped = clamp32(remapped, 30, 230) * row_k / 1000;
-      graphics_context_set_stroke_color(ctx, dgc(remapped, remapped, remapped, px, py));
-#else
-      int sv = clamp32(sand_val, 130, 255);
-      Col sand = col_lerp(pal.sand_dk, pal.sand_lt, (sv - 128) * 1000 / 127);
-      graphics_context_set_stroke_color(ctx,
-        dgc(sand.r * row_k / 1000, sand.g * row_k / 1000, sand.b * row_k / 1000, px, py));
-#endif
-      graphics_draw_pixel(ctx, GPoint(px, py));
-    }
-  }
-#endif
   } // end if (low_batt) else
 
   // --- Ridge outline (B&W only) ---

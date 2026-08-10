@@ -39,6 +39,44 @@ be. Each colour channel is quantised to one of four levels, and the old
 blue value sat where it dithered between the top two, which came out
 white -- close enough to the cream of the clock to be hard to pick out.
 
+### Dune shadows
+
+The dunes are now a lit surface rather than a flat wash with a ripple
+painted over it.
+
+Previously there was nothing for the sun to light. The landscape was a
+single silhouette line with one height per screen column, and everything
+below it was tinted by distance. What the code called a shadow was a fixed
+sine ripple across the screen whose phase was offset by the sun's
+horizontal position, so the dark band did not fall where the sun could not
+reach -- it just slid sideways as the sun moved, which is why the shadow
+always sat near the sun rather than opposite it.
+
+The sand is now a real heightfield: a sum of plane waves over a ground
+plane receding to the horizon, lit by dotting its surface normal against a
+sun direction built from the same altitude and hour angle that place the
+sun on screen. Lit and shaded faces now swing round through the day, the
+shadows are longest when the sun is low, and after sunset the moon takes
+over as the light source, dimmed by its phase.
+
+The crests are set at an angle to the view rather than square across it.
+Ridges running exactly left to right are lit flat at sunrise and sunset,
+when the light runs along them -- exactly when the shadows ought to be at
+their most dramatic.
+
+Contrast is much wider too. The lit and shaded ends of the sand palette
+were close enough together that, once quantised to the four levels per
+channel the display actually has, they collapsed to a single step and
+sometimes to none at all. They are now two to three steps apart.
+
+None of this costs more to draw. Each wave's phase is linear in world
+position, and world position along a screen row is linear in the pixel
+index, so the phase advances by a fixed step across a row and both partial
+derivatives share one cosine. The inner loop does a table lookup and a few
+multiplies per wave, with no trigonometry at all -- the two separate sand
+renderers, one of which existed only to avoid per-pixel trig, are now a
+single path.
+
 ### Wind speed
 
 The dunes drift and change shape over time, and how fast they do it is now
