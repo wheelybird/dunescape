@@ -96,9 +96,14 @@ a setting, named after real desert winds:
 | Haboob | about 50 minutes |
 
 Sirocco is the default and matches the pace in v1.1, so nothing changes
-unless you pick something else. At Calm the landscape is close to still
-from one glance to the next but has visibly moved on by the next day; at
-Haboob it reshapes while you watch.
+unless you pick something else. At Calm you would be hard pressed to spot a
+change within the hour, but the landscape has visibly moved on by the next
+day.
+
+None of this is something you can watch happening. The watchface redraws
+once a minute, which is what keeps it off the battery, so the dunes move
+between glances rather than before your eyes -- at Haboob each redraw steps
+them along by a visible amount rather than sliding.
 
 The dunes now also follow the clock rather than counting from when the
 watchface was loaded, so their shape carries over instead of snapping back

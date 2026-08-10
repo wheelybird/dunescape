@@ -91,9 +91,12 @@ Pebble.addEventListener('webviewclosed', function(e) {
 });
 
 // Named after real desert winds, ascending by strength. The times are how
-// long the dunes take to travel through a full change of shape.
+// long the dunes take to work through a full change of shape. Deliberately
+// not phrased as anything you can watch happening: the watchface redraws
+// once a minute, so the landscape moves between glances, not before your
+// eyes.
 var WINDS = [
-  ['0', 'Calm', 'about a day and a half'],
+  ['0', 'Calm', 'a full change of shape takes about a day and a half'],
   ['1', 'Harmattan', 'about 15 hours'],
   ['2', 'Sirocco', 'about 5 hours'],
   ['3', 'Shamal', 'about 2 hours'],
@@ -106,7 +109,7 @@ function windOptions(currentWind) {
     var w = WINDS[i];
     out.push('<option value="' + w[0] + '"'
       + (w[0] === currentWind ? ' selected' : '') + '>'
-      + w[1] + ' — ' + w[2] + '</option>');
+      + w[1] + ' \u2014 ' + w[2] + '</option>');
   }
   return out.join('');
 }
@@ -184,9 +187,12 @@ function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
     '<select id="wind">',
     windOptions(currentWind),
     '</select>',
-    '<div class="note">How quickly the dunes drift and change shape. At ',
-    'Calm the landscape is almost still from one glance to the next; at ',
-    'Haboob it reshapes while you watch.</div>',
+    '<div class="note">How quickly the dunes drift and change shape. The ',
+    'watchface redraws once a minute to spare the battery, so you catch the ',
+    'landscape having moved between glances rather than moving as you ',
+    'watch. At Calm you would be hard pressed to spot a change within the ',
+    'hour; at Haboob each redraw steps the dunes along by a visible ',
+    'amount.</div>',
     '</div>',
     '',
     '<hr>',
