@@ -52,12 +52,18 @@ horizontal position, so the dark band did not fall where the sun could not
 reach -- it just slid sideways as the sun moved, which is why the shadow
 always sat near the sun rather than opposite it.
 
-The sand is now the near flank of the dune whose crest is the skyline, and
-its shape is derived from that crest line rather than being an independent
-pattern laid underneath it. Every term is a function of how far a pixel
-sits below its own column's crest, so the shading follows the crest instead
-of running across it. On top of the flank sit large, smooth swells, and
-then fine ripples at a much lower amplitude.
+The sand is now the near flank of the dune whose crest is the skyline,
+built as an extrusion of that crest rather than as a pattern laid
+underneath it. For a given column the surface is a function of one thing:
+how far below that column's own crest a pixel sits. So the flank tilts with
+the crest and the tilt fades as the slope flattens, which is what makes one
+side of a dune lit and the other shadowed. Over it sit broad swells running
+down the fall line.
+
+There are deliberately no sand ripples. Real crenellations form on the
+shallow slopes of a dune and are a fine detail; at the distance this
+landscape is drawn from they fall below the pixel pitch, and drawing them
+anyway turns the flank into rock strata.
 
 Lighting dots the surface normal against a sun direction built from the
 same altitude and hour angle that place the sun on screen, so the shading

@@ -174,7 +174,8 @@ static uint8_t s_star_type[MAX_STARS];
 static int s_nstars;
 
 static int16_t s_ridge[MAX_W];
-static int16_t s_ridge_slope[MAX_W];
+static int16_t s_ridge_ry[MAX_W];    // ridge before rounding to a screen row
+static int16_t s_ridge_slope[MAX_W]; // 1/64 of a row per column
 
 static GFont s_time_font;
 static int32_t s_dune_phase; // wind-driven drift of the dune surface
@@ -205,28 +206,30 @@ static int32_t scrim_at(int py) {
 // table lookup and a couple of multiplies per wave. Both partial derivatives
 // share the same cosine, which is what makes the normal cheap.
 // The visible sand is the near flank of the dune whose crest is the skyline,
-// so its shape is derived from that crest line rather than being an
-// independent pattern. For a column the flank is parameterised by u, the
-// number of rows below that column's own crest:
+// so it is built as an extrusion of that crest rather than as a pattern laid
+// underneath it. For a column, the surface is a function of u alone -- the
+// rows below that column's own crest:
 //
-//   dh/dZ = flank(u) + large smooth bumps + fine ripples
-//   dh/dX = bump and ripple terms + dh/dZ * (screen slope of the crest)
+//   dh/dZ = flank(u) + a broad swell
+//   dh/dX = dh/dZ * (screen slope of the crest) + the swell's own gradient
 //
-// The second term in dh/dX is the chain rule through u = y - crest(x), and it
-// is what makes the shading hug the crest instead of running across it.
-#define FLANK_SLOPE 520     // steepness just under the crest
+// The first term of dh/dX is the chain rule through u = y - crest(x). With h
+// a function of u only, that term *is* the extrusion: the flank tilts with
+// the crest, and the tilt fades as the flank flattens, so the dune's lobes
+// run down from the crest and die out towards the viewer.
+//
+// There are deliberately no sand ripples. Real crenellations form on the
+// shallow slopes of a dune and are a fine detail; at the distance this
+// landscape is drawn from they fall below the pixel pitch, and drawing them
+// anyway turns the flank into rock strata.
+#define FLANK_SLOPE 560     // steepness just under the crest
 #define FLANK_LEN_N 13      // flank flattens over FLANK_LEN_N/10 of the sand
-#define CREST_TILT 520      // how hard the crest's own slope tilts the flank
-#define BUMP_AX 620         // large smooth swells, lateral gradient
-#define BUMP_AU 430         //   and down-flank gradient
-#define BUMP_CYC_X 12       // swells across the display, in tenths of a cycle
-#define BUMP_KU 190         // phase per row down the flank
-#define RIPPLE_AX 40        // fine ripples, much subtler than the swells
-#define RIPPLE_AU 70
-#define RIPPLE_CYC_X 5      // tenths of a cycle across the display
-#define RIPPLE_K 2600       // sets ripple spacing; see build_flank_tables()
-#define DUNE_FOCAL 400
-#define DUNE_RELIEF 1600            // how hard the relief bites into the light
+#define CREST_TILT 3400     // how hard the crest's own slope tilts the flank
+#define SWELL_AX 310        // broad swells running down the fall line
+#define SWELL_AU 140
+#define SWELL_CYC_X 8       // swells across the display, in tenths of a cycle
+#define SWELL_FLOOR 300     // how much of the swell survives at the far foot
+#define DUNE_RELIEF 1850            // how hard the relief bites into the light
 #define DUNE_KEY 420                // weight of the flat-ground term
 #define DUNE_AMBIENT 130            // floor, so lee faces are dark but not flat
 #define DUNE_HAZE 200               // aerial perspective at the skyline
@@ -268,12 +271,11 @@ static const int16_t SIN_LUT[256] = {
    -383,  -360,  -337,  -314,  -290,  -267,  -243,  -219,
    -195,  -171,  -147,  -122,   -98,   -74,   -49,   -25,
 };
-// Flank slope and ripple phase as a function of rows below the crest.
-// Rebuilt each frame because both depend on how tall the sand is; the ripple
-// phase is deliberately non-linear so ripples crowd together near the crest,
-// which is what distance does to them.
+// Flank slope, and how much of the broad swell survives, as functions of the
+// rows below the crest. Rebuilt each frame because both depend on how tall
+// the sand is.
 static int16_t s_flank[FLANK_TAB];
-static int16_t s_ripple_ph[FLANK_TAB];
+static int16_t s_decay[FLANK_TAB];
 
 static void build_flank_tables(int sand_rows) {
   int32_t len = sand_rows * FLANK_LEN_N / 10;
@@ -283,7 +285,7 @@ static void build_flank_tables(int sand_rows) {
     if (inv < 0) inv = 0;
     // Quadratic falloff: steep just under the crest, easing to near flat
     s_flank[u] = (int16_t)(FLANK_SLOPE * inv / 1000 * inv / 1000);
-    s_ripple_ph[u] = (int16_t)(((int32_t)RIPPLE_K * u * 400 / (u + 120)) & 0xFFFF);
+    s_decay[u] = (int16_t)(SWELL_FLOOR + (1000 - SWELL_FLOOR) * inv / 1000);
   }
 }
 
@@ -496,12 +498,17 @@ static void compute_ridge(int W, int H) {
     int32_t arg1 = (wx * 400 - p1) / 1000;
     int32_t arg2 = (wx * 900 + p2) / 1000;
     int32_t ry = 6800 + 800 * np_sin(arg1) / 1000 + 400 * np_cos(arg2) / 1000;
+    s_ridge_ry[px] = (int16_t)ry;
     s_ridge[px] = (int16_t)(ry * H / 10000);
   }
+  // Taken from the unrounded ridge: at these amplitudes the crest moves well
+  // under a row per column, so differencing the rounded value would quantise
+  // the slope to 0 or +/-1 and the flank shading would come out in blocks.
   for (int px = 1; px < W - 1; px++)
-    s_ridge_slope[px] = (s_ridge[px + 1] - s_ridge[px - 1]) / 2;
-  s_ridge_slope[0] = s_ridge[1] - s_ridge[0];
-  s_ridge_slope[W - 1] = s_ridge[W - 1] - s_ridge[W - 2];
+    s_ridge_slope[px] = (int16_t)((int32_t)(s_ridge_ry[px + 1] - s_ridge_ry[px - 1])
+                                  * H * 32 / 10000);
+  s_ridge_slope[0] = s_ridge_slope[1];
+  s_ridge_slope[W - 1] = s_ridge_slope[W - 2];
 }
 
 // --- Sun / moon disc ---
@@ -690,7 +697,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   // equally and the relief vanishes at the brightest part of the day, which
   // is accurate and looks like nothing at all.
   int32_t l_horiz = fp_cos(l_alt);
-  if (l_horiz < 450) l_horiz = 450;
+  if (l_horiz < 620) l_horiz = 620;
   int32_t l_x = (int32_t)((int64_t)l_horiz * fp_sin(l_ha) / 1000);
   int32_t l_z = (int32_t)((int64_t)l_horiz * fp_cos(l_ha) / 1000);
   int32_t relief = DUNE_RELIEF * l_strength / 1000;
@@ -915,8 +922,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   // and darker than they strictly should, which is the whole point on a
   // display with four levels per channel.
   build_flank_tables(H - min_ridge);
-  int32_t bump_step = 65536 * BUMP_CYC_X / 10 / W;
-  int32_t ripple_step = 65536 * RIPPLE_CYC_X / 10 / W;
+  int32_t swell_step = 65536 * SWELL_CYC_X / 10 / W;
 
   for (int py = min_ridge; py < H; py++) {
     int32_t wy = (int32_t)py * 10000 / H;
@@ -936,13 +942,14 @@ static void canvas_update(Layer *layer, GContext *ctx) {
       int u = py - rpx;
       if (u >= FLANK_TAB) u = FLANK_TAB - 1;
 
-      int32_t cb = lut_cos(bump_step * px + BUMP_KU * u + s_dune_phase);
-      int32_t cr = lut_cos(ripple_step * px + s_ripple_ph[u]
-                           + s_dune_phase * 3);
+      // The swell has no phase term in u, so it runs straight down the fall
+      // line as a lobe rather than banding across the flank.
+      int32_t cs = lut_cos(swell_step * px + s_dune_phase);
+      int32_t sw = cs * s_decay[u] / 1000;
 
-      int32_t dhdz = s_flank[u] + BUMP_AU * cb / 1000 + RIPPLE_AU * cr / 1000;
-      int32_t dhdx = BUMP_AX * cb / 1000 + RIPPLE_AX * cr / 1000
-                   + dhdz * s_ridge_slope[px] * CREST_TILT / 1000000;
+      int32_t dhdz = s_flank[u] + SWELL_AU * sw / 1000;
+      int32_t dhdx = SWELL_AX * sw / 1000
+                   + dhdz * s_ridge_slope[px] * CREST_TILT / 100000;
 
       int32_t rel = (int32_t)(((int64_t)l_x * dhdx + (int64_t)l_z * dhdz)
                               / 1000);
