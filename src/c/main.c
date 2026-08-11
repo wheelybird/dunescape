@@ -121,11 +121,13 @@ static const uint16_t WIND_SCALE[WIND_LEVELS] = {25, 79, 250, 791, 2500};
 // rather than dithering through a washed pink, and lean harder on the
 // horizon glow. Left alone elsewhere, where the palette already reads true.
 #if defined(PBL_PLATFORM_EMERY)
-  #define SUNSET_SKY_BLUE 30
-  #define GLOW_BLEND      550
+  #define SUNSET_SKY_BLUE  30
+  #define SUNSET_SAND_BLUE 85
+  #define GLOW_BLEND       550
 #else
-  #define SUNSET_SKY_BLUE 60
-  #define GLOW_BLEND      400
+  #define SUNSET_SKY_BLUE  60
+  #define SUNSET_SAND_BLUE 105
+  #define GLOW_BLEND       400
 #endif
 
 // Scrim: the sky (and sand, where it reaches) is darkened behind the time
@@ -475,7 +477,7 @@ static Pal get_pal(int32_t alt) {
             (int16_t)(92 + ml * 100 / 1000),
             (int16_t)(108 + ml * 100 / 1000)};
   Col ST = {60,20,60},   SB = {255,120,SUNSET_SKY_BLUE};
-  Col SD = {70,42,18},   SL = {255,205,105};
+  Col SD = {70,42,18},   SL = {255,205,SUNSET_SAND_BLUE};
   Col DT = {30,100,200}, DB = {150,210,255};
   // The lit and shaded ends are deliberately far apart: each channel only has
   // four levels, so a narrow range collapses to a single step once dithered.
