@@ -8,7 +8,19 @@
 #define DEBUG_FAST_FORWARD 0
 
 #define MAX_W 264
-#define MAX_STARS 80
+#define MAX_STARS 140
+#define STAR_DENSITY 22   // stars per 10000 pixels of sky
+// The Milky Way, as a band of crowded stars rather than a glow. At this
+// resolution a glow would be a smudge, and it would cost the sky its
+// one-colour-per-row rendering, which is what keeps it cheap.
+#define MILKY_SHARE  2    // one star in this many joins the band
+// Placed low on purpose. The clock covers the upper half of the sky, so a
+// band up there is simply behind it; down here it runs clear across the
+// display between the date and the dune line, which is also where the Milky
+// Way is at its most striking in a real desert sky.
+#define MILKY_LEFT   830  // band centre at the left edge, permille of sky
+#define MILKY_RIGHT  700  // ...and at the right edge
+#define MILKY_SPREAD 55   // scatter either side, permille of sky
 #define DEFAULT_LAT 25
 #define DEFAULT_LON -6
 #define DEFAULT_TIMESIZE 1 // 0 = small, 1 = medium, 2 = large
@@ -195,6 +207,7 @@ static int s_sim_minute;
 static int16_t s_star_x[MAX_STARS];
 static int16_t s_star_y[MAX_STARS];
 static uint8_t s_star_type[MAX_STARS];
+static uint8_t s_star_mag[MAX_STARS];   // 0 faintest, 255 brightest
 static int s_nstars;
 
 static int16_t s_ridge[MAX_W];
@@ -571,15 +584,32 @@ static const Col STARCOL[] = {
 static void init_stars(int w, int h) {
   uint32_t rs = 99887766;
   s_nstars = 0;
-  int n = w * h * 6 / 10000;
+  int n = w * h * STAR_DENSITY / 10000;
   if (n > MAX_STARS) n = MAX_STARS;
+  int sky_h = h * 2 / 3;
+  int spread = sky_h * MILKY_SPREAD / 1000;
+  if (spread < 1) spread = 1;
+
   for (int i = 0; i < n; i++) {
     rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
-    s_star_x[i] = rs % w;
+    int x = rs % w;
     rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
-    s_star_y[i] = rs % (h * 2 / 3);
+    int y;
+    if (i % MILKY_SHARE == 0) {
+      int centre = (MILKY_LEFT + (MILKY_RIGHT - MILKY_LEFT) * x / w)
+                   * sky_h / 1000;
+      y = centre + (int)(rs % (2 * spread + 1)) - spread;
+      y = clamp32(y, 0, sky_h - 1);
+    } else {
+      y = rs % sky_h;
+    }
+    s_star_x[i] = (int16_t)x;
+    s_star_y[i] = (int16_t)y;
     rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
     s_star_type[i] = rs % 8;
+    rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
+    // Skewed towards the faint end, as a real sky is
+    s_star_mag[i] = (uint8_t)((rs & 0xFF) * (rs >> 8 & 0xFF) / 255);
     s_nstars++;
   }
 }
@@ -1212,19 +1242,27 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 
   // --- Stars ---
   int32_t star_vis = (alt < 5000) ? clamp32((5000 - alt) * 1000 / 15000, 0, 1000) : 0;
+  // Moonlight drowns the faint stars first, and only while the moon is
+  // actually above the horizon. A cull rather than a dimming: a bright moon
+  // does not make every star fainter so much as leave only the strong ones.
+  int32_t moonwash = moon_light() * moon_over / 1000;
+  int star_cull = (int)(moonwash * 235 / 1000);
   if (star_vis > 0) {
     int scroll = (int)(s_total_minutes / 4) % W;
     for (int i = 0; i < s_nstars; i++) {
+      if (s_star_mag[i] < star_cull) continue;
       int sx = (s_star_x[i] + scroll) % W;
       int sy = s_star_y[i];
       if (sy >= 0 && sy < H && sx >= 0 && sx < W && sy < s_ridge[sx]) {
         uint32_t th = (uint32_t)(i * 7919 + s_total_minutes * 3);
         int flicker = 850 + (int)(((th * 2654435761u) >> 24) % 150);
+        int32_t vis = star_vis * (520 + (int32_t)s_star_mag[i] * 480 / 255)
+                    / 1000;
         Col sc = col_scrim(STARCOL[s_star_type[i]], sy);
 #if defined(PBL_COLOR)
-        int sr = clamp32(sc.r * star_vis / 1000 * flicker / 1000, 0, 255);
-        int sg = clamp32(sc.g * star_vis / 1000 * flicker / 1000, 0, 255);
-        int sb = clamp32(sc.b * star_vis / 1000 * flicker / 1000, 0, 255);
+        int sr = clamp32(sc.r * vis / 1000 * flicker / 1000, 0, 255);
+        int sg = clamp32(sc.g * vis / 1000 * flicker / 1000, 0, 255);
+        int sb = clamp32(sc.b * vis / 1000 * flicker / 1000, 0, 255);
         uint8_t qr = (sr < 85) ? 0x55 : (sr < 170) ? 0xAA : 0xFF;
         uint8_t qg = (sg < 85) ? 0x55 : (sg < 170) ? 0xAA : 0xFF;
         uint8_t qb = (sb < 85) ? 0x55 : (sb < 170) ? 0xAA : 0xFF;

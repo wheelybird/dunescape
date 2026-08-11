@@ -11,7 +11,7 @@ An animated desert watchface for Pebble smartwatches. Dunescape renders a living
 - **Moonlit dunes** -- dune brightness varies with the lunar cycle. A full  moon bathes the sand in silver light with visible shadows; a new moon leaves the desert dark.
 - **Lit dune surface** -- the sand is the flank of the dune whose crest forms the skyline, shaded by dotting its surface normal against the real sun direction, so the light follows the shape of the crest. Lit and shaded faces swing round through the day, shadows are longest when the sun is low, and after dark the moon takes over as the light source, dimmed by its phase.
 - **Dynamic sky** -- smooth colour transitions through deep night blue, vivid sunrise/sunset orange, and bright daytime blue.
-- **Twinkling stars** that appear at night and drift slowly across the sky.
+- **Twinkling stars** that appear at night and drift slowly across the sky, with the Milky Way crowded into a band above the dunes. A bright moon drowns the faint ones, leaving only the strong.
 - **Ordered dithering** for smooth colour gradients on Pebble's limited palette, with graceful fallback on black-and-white devices.
 - **Low battery mode** -- below 20% charge, the scene flattens to solid colours, reducing CPU load while serving as a visual indicator.
 - **Bluetooth disconnect indicator** -- a small filled circle on the dunes.

@@ -62,6 +62,26 @@ instead of eighty minutes. It tells most on the pale sand, which has no
 strong colour of its own to hold and so takes the sky's: pink at sunrise,
 cream through the early morning, white by mid-morning.
 
+### Night sky
+
+A bright moon now drowns the stars. It used to make no difference at all --
+a full moon and a new one gave an identical star field, which is not
+something you could miss having stood in a desert under either. Stars carry
+a magnitude, skewed towards the faint end as a real sky is, and moonlight
+culls the faint ones first rather than dimming everything equally, because
+that is what it does. It only counts while the moon is above the horizon.
+
+The sky is also about four times as densely populated as it was -- 27 stars
+on a Pebble Time 2 was a thin showing for the Sahara -- and about half of
+them are crowded into a band, which is the Milky Way.
+
+The band is drawn as crowded stars rather than as a glow. At this
+resolution a glow would be a smudge, and it would cost the sky its
+one-colour-per-row drawing. It sits low, between the date and the dune
+line: the clock covers the upper half of the sky, so a band up there is
+simply behind it, and low is where the Milky Way is at its best in a real
+desert sky anyway.
+
 ### Sun and moon outlines
 
 The discs are ringed in the shadow colour where they cross the clock, so
