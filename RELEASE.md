@@ -20,6 +20,27 @@ moon in the sky at all, and on those the dunes are as dark as the desert
 gets. And a gibbous moon is often up in the afternoon, so the moon is drawn
 in daylight too, as a pale wash against a bright sky.
 
+### Midday mirage
+
+Midday was the flattest hour: an overhead sun lights every face of a dune
+alike, so the relief all but disappears exactly when the sand is brightest.
+Rather than keep fighting that, midday now gets something no other hour
+has -- a band of sky colour lying along the foot of the dunes, the inferior
+mirage that reads as standing water.
+
+It forms above about 38 degrees of sun altitude and is fully drawn by 58,
+so it belongs to the middle of the day and is gone by late afternoon. The
+band's depth wobbles along the skyline so it does not read as a drawn
+rectangle, and most of its depth is held at full strength rather than
+fading gradually, which keeps it properly sky-coloured instead of trailing
+through the neutral greys in between.
+
+A mirage is a still thing, which is what makes it the right effect here: the
+watchface repaints once a minute, so anything that ought to move would read
+as a fault.
+
+### Notes
+
 The moon's declination comes from its ecliptic longitude, roughly the sun's
 plus the elongation. That ignores the moon's five degree orbital
 inclination, which is worth a couple of pixels of disc position at this
