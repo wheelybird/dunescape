@@ -394,6 +394,15 @@ static int disc_screen_y(int32_t alt_mdeg, int horizon_y, int H) {
   return clamp32(y, 0, H - 1);
 }
 
+// Moonlight as a fraction of what a full moon gives. Brightness is markedly
+// non-linear in the illuminated fraction -- a half moon gives nowhere near
+// half the light of a full one, and a thin crescent is next to nothing -- so
+// square the fraction rather than using it directly. A full moon in the
+// Sahara is bright enough to walk by; a quarter moon is not.
+static int32_t moon_light(void) {
+  return s_moon_illum * s_moon_illum / 1000;
+}
+
 // --- Colour ---
 typedef struct { int16_t r, g, b; } Col;
 
@@ -422,18 +431,19 @@ typedef struct { Col sky_top, sky_bot, sand_dk, sand_lt; } Pal;
 static Pal get_pal(int32_t alt) {
   // Night sky and sand brightness varies with moon phase
   int32_t mi = s_moon_illum;
+  int32_t ml = moon_light();
   Col NT = {(int16_t)(0 + mi * 8 / 1000),
             (int16_t)(0 + mi * 8 / 1000),
             (int16_t)(20 + mi * 15 / 1000)};
   Col NB = {(int16_t)(10 + mi * 10 / 1000),
             (int16_t)(10 + mi * 10 / 1000),
             (int16_t)(40 + mi * 15 / 1000)};
-  Col ND = {(int16_t)(26 + mi * 34 / 1000),
-            (int16_t)(29 + mi * 34 / 1000),
-            (int16_t)(38 + mi * 38 / 1000)};
-  Col NL = {(int16_t)(92 + mi * 68 / 1000),
-            (int16_t)(96 + mi * 68 / 1000),
-            (int16_t)(112 + mi * 68 / 1000)};
+  Col ND = {(int16_t)(26 + ml * 44 / 1000),
+            (int16_t)(29 + ml * 44 / 1000),
+            (int16_t)(38 + ml * 46 / 1000)};
+  Col NL = {(int16_t)(88 + ml * 100 / 1000),
+            (int16_t)(92 + ml * 100 / 1000),
+            (int16_t)(108 + ml * 100 / 1000)};
   Col ST = {60,20,60},   SB = {255,120,60};
   Col SD = {70,42,18},   SL = {255,205,105};
   Col DT = {30,100,200}, DB = {150,210,255};
@@ -693,7 +703,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   } else {
     l_alt = -alt;
     l_ha = ha + 180000;
-    l_strength = 120 + s_moon_illum * 480 / 1000;
+    l_strength = 100 + moon_light() * 650 / 1000;
     // Fade between the two through twilight rather than switching abruptly
     if (alt > -6000) {
       int32_t f = (-alt) * 1000 / 6000;

@@ -68,8 +68,15 @@ anyway turns the flank into rock strata.
 Lighting dots the surface normal against a sun direction built from the
 same altitude and hour angle that place the sun on screen, so the shading
 and the visible sun always agree. Lit and shaded faces swing round through
-the day, the shadows are longest when the sun is low, and after sunset the
-moon takes over as the light source, dimmed by its phase.
+the day, and the shadows are longest when the sun is low.
+
+After sunset the moon takes over as the light source, on the same path half
+a turn away. Its strength follows the square of the illuminated fraction
+rather than the fraction itself, because moonlight is markedly non-linear
+in phase -- a half moon gives nowhere near half the light of a full one. So
+a crescent leaves the dunes flat and nearly unlit, while a full moon is
+bright enough to cast the dunes into proper relief, which is what a full
+moon in the Sahara actually does.
 
 Contrast is much wider too. The lit and shaded ends of the sand palette
 were close enough together that, once quantised to the four levels per
