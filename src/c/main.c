@@ -237,7 +237,10 @@ static int32_t scrim_at(int py) {
 #define DUNE_RELIEF 1850            // how hard the relief bites into the light
 #define DUNE_KEY 420                // weight of the flat-ground term
 #define DUNE_AMBIENT 130            // floor, so lee faces are dark but not flat
-#define DUNE_HAZE 200               // aerial perspective at the skyline
+// Aerial perspective. Kept light: the blend is towards the sky, so at any
+// strength it pulls warm sand towards neutral, and the display has too few
+// levels per channel to absorb that without going grey.
+#define DUNE_HAZE 90
 #define DUNE_PHASE_BITS 16          // phase is in 1/65536 of a turn
 #define FLANK_TAB 256               // indexed by rows below the crest
 
@@ -717,10 +720,18 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   for (int px = 0; px < W; px++) ridge_sum += s_ridge[px];
   int avg_ridge = (int)(ridge_sum / W);
 
-  // Fade the scrim out exactly at the skyline. It is there to darken sky
-  // behind the text, and a tail running on into the sand only greys out the
-  // dunes, which is where the relief now lives.
-  s_scrim_fade = avg_ridge - s_scrim_bot;
+  // Highest point of the skyline, i.e. the topmost row of sand
+  int min_ridge = H;
+  for (int px = 0; px < W; px++)
+    if (s_ridge[px] < min_ridge) min_ridge = s_ridge[px];
+  if (min_ridge < 0) min_ridge = 0;
+
+  // Fade the scrim out before the sand starts, not at the mean skyline. It
+  // exists to darken sky behind the text; over sand it only drains the
+  // colour. Dimming lit sand by even a sixth drops it from a warm (FF,FF,AA)
+  // into a neutral (AA,AA,AA) in some dither cells, and against a warm sky
+  // that reads distinctly cold.
+  s_scrim_fade = min_ridge - s_scrim_bot;
   if (s_scrim_fade < H / 8) s_scrim_fade = H / 8;
 
   // --- Sky ---
@@ -893,11 +904,6 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 #endif
 
   // --- Sand ---
-  int min_ridge = H;
-  for (int px = 0; px < W; px++)
-    if (s_ridge[px] < min_ridge) min_ridge = s_ridge[px];
-  if (min_ridge < 0) min_ridge = 0;
-
   if (low_batt) {
     // Flat sand: single colour per row, no per-pixel shading or dithering.
     // Midpoint of the sand palette for a washed-out look.
