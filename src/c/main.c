@@ -394,6 +394,22 @@ static int disc_screen_y(int32_t alt_mdeg, int horizon_y, int H) {
   return clamp32(y, 0, H - 1);
 }
 
+// Direction a body lights the scene from. Below the horizon it is clamped to
+// grazing rather than lighting from underneath, which is what an afterglow
+// does: the sky above where the sun set is still the bright part.
+static void light_vector(int32_t body_alt, int32_t body_ha,
+                         int32_t *up, int32_t *x, int32_t *z) {
+  int32_t a = (body_alt < 0) ? 0 : body_alt;
+  // Floor the horizontal component. A truly overhead sun lights every face
+  // equally and the relief vanishes at the brightest part of the day, which
+  // is accurate and looks like nothing at all.
+  int32_t horiz = fp_cos(a);
+  if (horiz < 620) horiz = 620;
+  *up = fp_sin(a);
+  *x = (int32_t)((int64_t)horiz * fp_sin(body_ha) / 1000);
+  *z = (int32_t)((int64_t)horiz * fp_cos(body_ha) / 1000);
+}
+
 // Moonlight as a fraction of what a full moon gives. Brightness is markedly
 // non-linear in the illuminated fraction -- a half moon gives nowhere near
 // half the light of a full one, and a thin crescent is next to nothing -- so
@@ -693,32 +709,34 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   // Light direction, as a unit-ish vector in (lateral, up, into-screen).
   // The azimuth is the hour angle, which is what places the disc on screen,
   // so the shading and the visible sun agree. After sunset the moon takes
-  // over: same path half a turn away, dimmed by its phase.
+  // over: same path, half a turn away.
+  //
+  // Both vectors are built, then cross-faded, rather than switching from one
+  // to the other at the horizon. Switching put the light on the opposite
+  // side of the sky the instant the sun set -- with the sun's strength still
+  // faded in behind it, since only the strength was being blended -- so
+  // shadows pointed the wrong way through sunrise and sunset, which is
+  // exactly when they are longest and most obvious.
   int32_t ha = (minute - 720 + s_lon_correction) * 250;
-  int32_t l_alt, l_ha, l_strength;
-  if (alt > 0) {
-    l_alt = alt;
-    l_ha = ha;
-    l_strength = 1000;
-  } else {
-    l_alt = -alt;
-    l_ha = ha + 180000;
-    l_strength = 100 + moon_light() * 650 / 1000;
-    // Fade between the two through twilight rather than switching abruptly
-    if (alt > -6000) {
-      int32_t f = (-alt) * 1000 / 6000;
-      l_strength = 1000 - (1000 - l_strength) * f / 1000;
-    }
-  }
-  int32_t l_up = fp_sin(l_alt);
-  // Floor the horizontal component. A truly overhead sun lights every face
-  // equally and the relief vanishes at the brightest part of the day, which
-  // is accurate and looks like nothing at all.
-  int32_t l_horiz = fp_cos(l_alt);
-  if (l_horiz < 620) l_horiz = 620;
-  int32_t l_x = (int32_t)((int64_t)l_horiz * fp_sin(l_ha) / 1000);
-  int32_t l_z = (int32_t)((int64_t)l_horiz * fp_cos(l_ha) / 1000);
-  int32_t relief = DUNE_RELIEF * l_strength / 1000;
+  int32_t sun_up, sun_x, sun_z, moon_up, moon_x, moon_z;
+  light_vector(alt, ha, &sun_up, &sun_x, &sun_z);
+  light_vector(-alt, ha + 180000, &moon_up, &moon_x, &moon_z);
+
+  // The sun keeps the scene until it is well down: its afterglow still lights
+  // the dunes from where it set. The moon only takes over below about eight
+  // degrees. Its floor stands in for starlight on a new moon.
+  int32_t sun_k = clamp32((alt + 8000) * 1000 / 8000, 0, 1000);
+  int32_t moon_k = (1000 - sun_k) * (80 + moon_light() * 920 / 1000) / 1000;
+  int32_t tot = sun_k + moon_k;
+  if (tot < 1) tot = 1;
+
+  int32_t l_up = (sun_up * sun_k + moon_up * moon_k) / tot;
+  int32_t l_x  = (sun_x  * sun_k + moon_x  * moon_k) / tot;
+  int32_t l_z  = (sun_z  * sun_k + moon_z  * moon_k) / tot;
+  // Direction is normalised above; strength rides on the relief alone, so
+  // the flat-ground term stays put and the night palette is not dimmed twice.
+  int32_t relief = DUNE_RELIEF * (sun_k + moon_k * 780 / 1000) / 1000;
+  if (relief > DUNE_RELIEF) relief = DUNE_RELIEF;
 
   // Low battery indicator: when battery <= 20%, render the scene in flat
   // colours with no dithering -- solid sky and solid dunes, as if the
