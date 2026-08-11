@@ -257,19 +257,6 @@ static int32_t scrim_at(int py) {
 // strength it pulls warm sand towards neutral, and the display has too few
 // levels per channel to absorb that without going grey.
 #define DUNE_HAZE 90
-// Mirage: at high sun a band of sky colour lies along the foot of the dunes
-// -- the inferior mirage that reads as standing water. Midday is otherwise
-// the flattest hour, since an overhead sun lights every face alike, and a
-// mirage is a still thing by nature, which suits a display that repaints
-// once a minute.
-#define MIRAGE_ALT_LO  38000   // starts to form above this sun altitude
-#define MIRAGE_ALT_HI  58000   // fully formed by here
-#define MIRAGE_MAX     820     // how far the band goes towards sky colour
-#define MIRAGE_ROWS_D  11      // band depth = H / MIRAGE_ROWS_D
-#define MIRAGE_SOLID   600     // fraction of the band held at full strength
-#define MIRAGE_CYC_X   17      // shoreline wobble, tenths of a cycle
-#define MIRAGE_DROP_D  22      // waterline sits H / MIRAGE_DROP_D below mean crest
-#define MIRAGE_WOB_D   70      // shoreline wobble amplitude = H / MIRAGE_WOB_D
 #define DUNE_PHASE_BITS 16          // phase is in 1/65536 of a turn
 #define FLANK_TAB 256               // indexed by rows below the crest
 
@@ -326,9 +313,6 @@ static void build_flank_tables(int sand_rows) {
   }
 }
 
-static int32_t lut_sin(int32_t phase) {
-  return SIN_LUT[(phase >> (DUNE_PHASE_BITS - 8)) & 0xFF];
-}
 static int32_t lut_cos(int32_t phase) {
   return SIN_LUT[((phase >> (DUNE_PHASE_BITS - 8)) + 64) & 0xFF];
 }
@@ -1107,18 +1091,6 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   build_flank_tables(H - min_ridge);
   int32_t swell_step = 65536 * SWELL_CYC_X / 10 / W;
 
-  // Mirage strength for this hour, and the geometry of the band
-  int32_t mirage_k = clamp32((alt - MIRAGE_ALT_LO) * 1000
-                             / (MIRAGE_ALT_HI - MIRAGE_ALT_LO), 0, 1000);
-  int32_t mirage_step = 65536 * MIRAGE_CYC_X / 10 / W;
-  int mirage_rows = H / MIRAGE_ROWS_D;
-  if (mirage_rows < 4) mirage_rows = 4;
-  // A waterline, at a fixed height, that the dunes stand out of. Keying it
-  // to the crest instead made it trace every undulation, which reads as
-  // icing along the top of the dunes rather than water lying between them.
-  int mirage_y = avg_ridge + H / MIRAGE_DROP_D;
-  int mirage_wob = H / MIRAGE_WOB_D;
-  if (mirage_wob < 1) mirage_wob = 1;
 
   for (int py = min_ridge; py < H; py++) {
     int32_t wy = (int32_t)py * 10000 / H;
@@ -1140,23 +1112,6 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 
       // The swell has no phase term in u, so it runs straight down the fall
       // line as a lobe rather than banding across the flank.
-      // Held at full strength for most of its depth so the bulk of it is
-      // properly sky-coloured, rather than trailing through the neutral
-      // greys that lie between sand and sky.
-      int32_t mir = 0;
-      if (mirage_k) {
-        int top = mirage_y
-                + lut_sin(mirage_step * px + s_dune_phase) * mirage_wob / 1000;
-        int below = py - top;
-        if (below >= 0 && below < mirage_rows) {
-          int solid = mirage_rows * MIRAGE_SOLID / 1000;
-          mir = (below <= solid)
-                ? 1000
-                : (mirage_rows - below) * 1000 / (mirage_rows - solid + 1);
-          mir = mir * mirage_k / 1000 * MIRAGE_MAX / 1000;
-        }
-      }
-
       int32_t cs = lut_cos(swell_step * px + s_dune_phase);
       int32_t sw = cs * s_decay[u] / 1000;
 
@@ -1182,14 +1137,12 @@ static void canvas_update(Layer *layer, GContext *ctx) {
       // Narrower range than the colour path: one bit per pixel only dithers
       // usefully near mid-grey, and the extremes go to solid blocks.
       int grey = 58 + f * 148 / 1000;
-      int32_t wash = clamp32(haze + mir, 0, 900);
-      if (wash) grey += (210 - grey) * wash / 1000;
+      if (haze) grey += (200 - grey) * haze / 1000;
       grey = grey * row_k / 1000;
       graphics_context_set_stroke_color(ctx, dgc(grey, grey, grey, px, py));
 #else
       Col sand = col_lerp(pal.sand_dk, pal.sand_lt, f);
-      int32_t wash = clamp32(haze + mir, 0, 900);
-      if (wash) sand = col_lerp(sand, pal.sky_bot, wash);
+      if (haze) sand = col_lerp(sand, pal.sky_bot, haze);
       graphics_context_set_stroke_color(ctx,
         dgc(sand.r * row_k / 1000, sand.g * row_k / 1000,
             sand.b * row_k / 1000, px, py));
