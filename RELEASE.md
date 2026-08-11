@@ -45,6 +45,23 @@ fault -- gypsum in shadow really is blue-grey.
 Night is deliberately not varied. Moonlight desaturates everything, so a
 rust dune and a gypsum one look much alike under it.
 
+### A longer golden hour
+
+The sand used to lose its sunrise and sunset colour as fast as the sky did,
+which gave about eighty minutes of warm light at each end of the day.
+
+Sky and sand now part company. Sky colour is scattered light and turns blue
+as soon as the sun is clear of the horizon, so it still finishes by fifteen
+degrees of altitude; sand colour is the direct beam, which stays warm while
+the sun is low, and now runs to twenty-eight. At ten degrees the sand keeps
+70% of its sunset colour where it kept 39%, and at twenty degrees it still
+keeps 31% where it had none.
+
+That comes to roughly three hours of warm light at each end of the day
+instead of eighty minutes. It tells most on the pale sand, which has no
+strong colour of its own to hold and so takes the sky's: pink at sunrise,
+cream through the early morning, white by mid-morning.
+
 ### Sun and moon outlines
 
 The discs are ringed in the shadow colour where they cross the clock, so

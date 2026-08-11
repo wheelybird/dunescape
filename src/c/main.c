@@ -513,6 +513,11 @@ static const SandPal SAND_PAL[SAND_VARIANTS] = {
 };
 
 // --- Palette ---
+// Sun altitudes at which the sky and the sand finish returning to their
+// daytime colours. The sand's is far higher on purpose -- see get_pal().
+#define SKY_DAY_ALT  15000
+#define SAND_DAY_ALT 28000
+
 typedef struct { Col sky_top, sky_bot, sand_dk, sand_lt; } Pal;
 
 static Pal get_pal(int32_t alt) {
@@ -546,12 +551,15 @@ static Pal get_pal(int32_t alt) {
     return (Pal){col_lerp(NT,ST,f), col_lerp(NB,SB,f),
                  col_lerp(ND,SD,f), col_lerp(NL,SL,f)};
   }
-  if (alt < 15000) {
-    int32_t f = (alt - 2000) * 1000 / 13000;
-    return (Pal){col_lerp(ST,DT,f), col_lerp(SB,DB,f),
-                 col_lerp(SD,DD,f), col_lerp(SL,DL,f)};
-  }
-  return (Pal){DT, DB, DD, DL};
+  // The sky goes back to blue well before the ground loses its warmth. Sky
+  // colour is scattered light, which turns as soon as the sun is clear of the
+  // horizon; sand colour is the direct beam, and that stays warm while the
+  // sun is still low. Running both off one crossover made the golden hour
+  // about as long as it takes to notice it.
+  int32_t f_sky  = clamp32((alt - 2000) * 1000 / (SKY_DAY_ALT - 2000), 0, 1000);
+  int32_t f_sand = clamp32((alt - 2000) * 1000 / (SAND_DAY_ALT - 2000), 0, 1000);
+  return (Pal){col_lerp(ST,DT,f_sky),  col_lerp(SB,DB,f_sky),
+               col_lerp(SD,DD,f_sand), col_lerp(SL,DL,f_sand)};
 }
 
 static const Col STARCOL[] = {
