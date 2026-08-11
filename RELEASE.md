@@ -96,15 +96,15 @@ a setting, named after real desert winds:
 
 | | A full change of shape takes | The crest moves, over a day |
 |---|---|---|
-| Calm | about 16 days | 9px |
-| Harmattan | about 5 days | 26px |
-| Sirocco | about 40 hours | 48px |
-| Shamal | about 13 hours | a full sweep |
-| Haboob | about 4 hours | several sweeps |
+| Calm | about 8 days | 16px |
+| Harmattan | about 3 days | 42px |
+| Sirocco | about 20 hours | a full sweep |
+| Shamal | about 6 hours | several sweeps |
+| Haboob | about 2 hours | several sweeps |
 
-Sirocco is the default. The whole ladder is far slower than v1.1, which
-drifted at about eight times that -- much faster than a landscape this size
-wants to move.
+Sirocco is the default. The whole ladder is slower than v1.1, which drifted
+at roughly four times that -- faster than a landscape this size wants to
+move.
 
 None of this is something you can watch happening. The watchface redraws
 once a minute, which is what keeps it off the battery, so the dunes move

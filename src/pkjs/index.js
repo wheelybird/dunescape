@@ -96,11 +96,11 @@ Pebble.addEventListener('webviewclosed', function(e) {
 // once a minute, so the landscape moves between glances, not before your
 // eyes.
 var WINDS = [
-  ['0', 'Calm', 'a full change of shape takes about 16 days'],
-  ['1', 'Harmattan', 'about 5 days'],
-  ['2', 'Sirocco', 'about 40 hours'],
-  ['3', 'Shamal', 'about 13 hours'],
-  ['4', 'Haboob', 'about 4 hours']
+  ['0', 'Calm', 'a full change of shape takes about 8 days'],
+  ['1', 'Harmattan', 'about 3 days'],
+  ['2', 'Sirocco', 'about 20 hours'],
+  ['3', 'Shamal', 'about 6 hours'],
+  ['4', 'Haboob', 'about 2 hours']
 ];
 
 function windOptions(currentWind) {

@@ -32,14 +32,14 @@ static int32_t s_wind = DEFAULT_WIND;
 // a couple of pixels of drift per repaint stops reading as wind and starts
 // reading as the display glitching.
 //
-//                full cycle   crest moves per day   drift per redraw
-//   0 Calm        16.5 days                 8.7px            0.01 px
-//   1 Harmattan    5.3 days                25.5px            0.04 px
-//   2 Sirocco       41.1 h                 47.5px            0.13 px
-//   3 Shamal        13.0 h              a full sweep         0.40 px
-//   4 Haboob         4.1 h              several sweeps       1.27 px
+//                full cycle   moved per day   drift per redraw
+//   0 Calm         8.6 days             12%            0.03 px
+//   1 Harmattan    2.7 days             37%            0.08 px
+//   2 Sirocco        20.5 h            117%            0.25 px
+//   3 Shamal          6.5 h            370%            0.80 px
+//   4 Haboob          2.1 h           1169%            2.53 px
 #define WIND_LEVELS 5
-static const uint16_t WIND_SCALE[WIND_LEVELS] = {13, 40, 125, 396, 1250};
+static const uint16_t WIND_SCALE[WIND_LEVELS] = {25, 79, 250, 791, 2500};
 
 // --- Settings ---
 #define BT_VIBRATE true
