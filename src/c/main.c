@@ -114,6 +114,20 @@ static const uint16_t WIND_SCALE[WIND_LEVELS] = {25, 79, 250, 791, 2500};
 // Gap between the bottom of the time's line box and the top of the date
 #define DATE_GAP 2
 
+// The Pebble Time 2 panel runs cold -- neutral and near-neutral colours read
+// blue on it, which mutes sunrise and sunset badly compared to the emulator
+// or to the older colour Pebbles. Compensate on that platform alone: pull
+// the blue out of the warm end of the sky so it quantises to a clean orange
+// rather than dithering through a washed pink, and lean harder on the
+// horizon glow. Left alone elsewhere, where the palette already reads true.
+#if defined(PBL_PLATFORM_EMERY)
+  #define SUNSET_SKY_BLUE 30
+  #define GLOW_BLEND      550
+#else
+  #define SUNSET_SKY_BLUE 60
+  #define GLOW_BLEND      400
+#endif
+
 // Scrim: the sky (and sand, where it reaches) is darkened behind the time
 // and date so the text stays legible against a bright midday sky on the
 // washed-out hardware displays. Full strength from the top of the screen
@@ -460,7 +474,7 @@ static Pal get_pal(int32_t alt) {
   Col NL = {(int16_t)(88 + ml * 100 / 1000),
             (int16_t)(92 + ml * 100 / 1000),
             (int16_t)(108 + ml * 100 / 1000)};
-  Col ST = {60,20,60},   SB = {255,120,60};
+  Col ST = {60,20,60},   SB = {255,120,SUNSET_SKY_BLUE};
   Col SD = {70,42,18},   SL = {255,205,105};
   Col DT = {30,100,200}, DB = {150,210,255};
   // The lit and shaded ends are deliberately far apart: each channel only has
@@ -827,7 +841,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
         if (dist_to_horizon >= 0 && dist_to_horizon < H / 3) {
           int32_t proximity = 1000 - (int32_t)dist_to_horizon * 1000 / (H / 3);
           int32_t blend = glow_strength * proximity / 1000;
-          blend = blend * 400 / 1000;
+          blend = blend * GLOW_BLEND / 1000;
           sky = col_lerp(sky, glow_col, blend);
         }
       }
