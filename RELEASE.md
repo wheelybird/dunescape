@@ -1,5 +1,30 @@
 # Release Notes
 
+## v1.3
+
+### The moon is in the right part of the sky
+
+The moon used to be drawn exactly opposite the sun, which is full-moon
+geometry applied at every phase. So thin crescents rode high at midnight,
+which never happens.
+
+A moon's angular distance from the sun *is* its phase: a new moon sits with
+the sun, first quarter trails it by six hours, only a full moon is
+opposite. That falls straight out of the phase already being computed, so
+the moon now keeps its proper company -- waxing crescents low in the west
+after sunset, waning ones in the eastern sky before dawn, a full moon
+rising as the sun sets.
+
+Two things follow from getting this right. There are now nights with no
+moon in the sky at all, and on those the dunes are as dark as the desert
+gets. And a gibbous moon is often up in the afternoon, so the moon is drawn
+in daylight too, as a pale wash against a bright sky.
+
+The moon's declination comes from its ecliptic longitude, roughly the sun's
+plus the elongation. That ignores the moon's five degree orbital
+inclination, which is worth a couple of pixels of disc position at this
+scale.
+
 ## v1.2
 
 ### A bigger, bolder clock

@@ -361,11 +361,10 @@ static void update_lon_correction(void) {
   s_lon_correction = s_lon * 4 - tz_offset;
 }
 
-// --- Sun model ---
-static int32_t sun_altitude(int minute, int doy) {
-  int32_t day_ang = (int32_t)((int64_t)360000 * (doy - 81) / 365);
-  int32_t decl = (int32_t)((int64_t)23450 * fp_sin(day_ang) / 1000);
-  int32_t ha = (minute - 720 + s_lon_correction) * 250;
+// --- Sky geometry ---
+// Altitude of any body, given its hour angle and declination. Both in
+// millidegrees, as everything else here is.
+static int32_t body_altitude(int32_t ha, int32_t decl) {
   int32_t sin_alt = (int32_t)(
     (int64_t)fp_sin(s_lat * 1000) * fp_sin(decl) / 1000 +
     (int64_t)fp_cos(s_lat * 1000) * fp_cos(decl) / 1000 * fp_cos(ha) / 1000
@@ -373,9 +372,18 @@ static int32_t sun_altitude(int minute, int doy) {
   return fp_asin(clamp32(sin_alt, -1000, 1000));
 }
 
-static int32_t sun_x_world(int minute) {
-  int32_t ha = (minute - 720 + s_lon_correction) * 250;
+// Where a body sits across the display, from its hour angle
+static int32_t body_x_world(int32_t ha) {
   return 5000 + (int32_t)((int64_t)5500 * fp_sin(ha) / 1000);
+}
+
+static int32_t sun_hour_angle(int minute) {
+  return (minute - 720 + s_lon_correction) * 250;
+}
+
+static int32_t sun_declination(int doy) {
+  int32_t day_ang = (int32_t)((int64_t)360000 * (doy - 81) / 365);
+  return (int32_t)((int64_t)23450 * fp_sin(day_ang) / 1000);
 }
 
 // --- Moon phase ---
@@ -397,6 +405,24 @@ static int32_t compute_moon_phase(struct tm *t) {
   int32_t phase_md = millidays % 29531;
   if (phase_md < 0) phase_md += 29531;
   return phase_md;
+}
+
+// A moon's angular distance from the sun is its phase: a new moon sits with
+// the sun, first quarter trails it by a quarter turn, a full moon is
+// opposite. So elongation falls straight out of the phase, and the moon's
+// hour angle is the sun's less that -- which is why the moon rises later
+// each day and why a crescent is only ever seen near dawn or dusk.
+static int32_t moon_elongation(int32_t phase_md) {
+  return (int32_t)((int64_t)360000 * phase_md / 29531);
+}
+
+// The moon's own declination, from its ecliptic longitude -- roughly the
+// sun's plus the elongation. This ignores the moon's 5 degree orbital
+// inclination, which is worth a couple of pixels of disc position at this
+// scale. Deliberate, not an oversight.
+static int32_t moon_declination(int doy, int32_t elong) {
+  int32_t day_ang = (int32_t)((int64_t)360000 * (doy - 81) / 365);
+  return (int32_t)((int64_t)23450 * fp_sin(day_ang + elong) / 1000);
 }
 
 // --- Disc screen position ---
@@ -710,15 +736,24 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   s_scrim_bot = date_top + DATE_H / 2;
   s_scrim_fade = H / SCRIM_FADE_DIV;   // provisional; retuned to the horizon
 
-  int32_t alt = sun_altitude(minute, s_day_of_year);
+  int32_t ha = sun_hour_angle(minute);
+  int32_t alt = body_altitude(ha, sun_declination(s_day_of_year));
+  int32_t sx_w = body_x_world(ha);
 
-  // Compute moon illumination from real lunar cycle
+  // Moon illumination from the real lunar cycle
   int32_t phase_md = compute_moon_phase(&s_time);
   int32_t dist_from_full = phase_md - 14765;
   if (dist_from_full < 0) dist_from_full = -dist_from_full;
   if (dist_from_full > 14765) dist_from_full = 29531 - dist_from_full;
   s_moon_illum = 1000 - dist_from_full * 1000 / 14765;
-  int32_t sx_w = sun_x_world(minute);
+
+  // ...and its position, which follows from that same phase rather than
+  // being the sun's mirrored. A crescent now keeps company with the sun and
+  // is only ever seen near dawn or dusk, as it should be.
+  int32_t elong = moon_elongation(phase_md);
+  int32_t moon_ha = ha - elong;
+  int32_t moon_alt = body_altitude(moon_ha, moon_declination(s_day_of_year, elong));
+  int32_t moon_x_w = body_x_world(moon_ha);
   Pal pal = get_pal(alt);
   compute_ridge(W, H);
 
@@ -733,16 +768,19 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   // faded in behind it, since only the strength was being blended -- so
   // shadows pointed the wrong way through sunrise and sunset, which is
   // exactly when they are longest and most obvious.
-  int32_t ha = (minute - 720 + s_lon_correction) * 250;
   int32_t sun_up, sun_x, sun_z, moon_up, moon_x, moon_z;
   light_vector(alt, ha, &sun_up, &sun_x, &sun_z);
-  light_vector(-alt, ha + 180000, &moon_up, &moon_x, &moon_z);
+  light_vector(moon_alt, moon_ha, &moon_up, &moon_x, &moon_z);
 
   // The sun keeps the scene until it is well down: its afterglow still lights
   // the dunes from where it set. The moon only takes over below about eight
   // degrees. Its floor stands in for starlight on a new moon.
   int32_t sun_k = clamp32((alt + 8000) * 1000 / 8000, 0, 1000);
-  int32_t moon_k = (1000 - sun_k) * (80 + moon_light() * 920 / 1000) / 1000;
+  // A moon below the horizon lights nothing. On the nights it is down, the
+  // floor is all that is left, and the dunes are as dark as the desert gets.
+  int32_t moon_over = clamp32((moon_alt + 2000) * 1000 / 4000, 0, 1000);
+  int32_t moon_k = (1000 - sun_k)
+                 * (80 + moon_light() * moon_over / 1000 * 920 / 1000) / 1000;
   int32_t tot = sun_k + moon_k;
   if (tot < 1) tot = 1;
 
@@ -912,17 +950,22 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   Disc moon_disc;
   bool has_moon = false;
 #if FEAT_MOON_DISC
-  if (alt < 5000) {
-    int32_t moon_ha_x = 10000 - sx_w;
-    int32_t moon_alt = -alt;
+  // Drawn whenever the moon is actually up, rather than whenever the sun is
+  // down. Those are not the same thing: a gibbous moon is often in the
+  // afternoon sky, and there are nights with no moon at all.
+  {
     if (moon_alt > -3000) {
-      int moon_sx = disc_screen_x(moon_ha_x, W);
+      int moon_sx = disc_screen_x(moon_x_w, W);
       int moon_sy = disc_screen_y(moon_alt, avg_ridge, H);
       int rad = DISC_RADIUS_BASE + W / 100;
 
       int ridge_at_moon = (moon_sx >= 0 && moon_sx < W) ? s_ridge[moon_sx] : avg_ridge;
       if (moon_sy < ridge_at_moon) {
-        int32_t moon_vis = clamp32((5000 - alt) * 1000 / 10000, 0, 1000);
+        // Faint against a bright sky, solid once the sun is down. A daytime
+        // moon is a pale wash, which is how it looks.
+        int32_t moon_vis = (alt > 0)
+          ? clamp32(400 - alt * 300 / 20000, 90, 400)
+          : clamp32(400 + (-alt) * 600 / 6000, 400, 1000);
         if (moon_alt < 2000)
           moon_vis = moon_vis * clamp32((moon_alt + 3000) * 1000 / 5000, 0, 1000) / 1000;
 

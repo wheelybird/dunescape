@@ -7,7 +7,7 @@ An animated desert watchface for Pebble smartwatches. Dunescape renders a living
 ## Features
 
 - **Real solar cycle** -- the sun rises, tracks across the sky, and sets at times that match the real world for your location.
-- **Accurate lunar phase** -- the moon's crescent shape and brightness reflect the actual moon on any given date.
+- **Accurate lunar phase and position** -- the moon's crescent shape, brightness and place in the sky all follow the real moon. Crescents keep company with the sun and are only seen near dawn or dusk; a full moon rises as the sun sets; some nights it is not up at all.
 - **Moonlit dunes** -- dune brightness varies with the lunar cycle. A full  moon bathes the sand in silver light with visible shadows; a new moon leaves the desert dark.
 - **Lit dune surface** -- the sand is the flank of the dune whose crest forms the skyline, shaded by dotting its surface normal against the real sun direction, so the light follows the shape of the crest. Lit and shaded faces swing round through the day, shadows are longest when the sun is low, and after dark the moon takes over as the light source, dimmed by its phase.
 - **Dynamic sky** -- smooth colour transitions through deep night blue, vivid sunrise/sunset orange, and bright daytime blue.
