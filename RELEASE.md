@@ -20,6 +20,31 @@ moon in the sky at all, and on those the dunes are as dark as the desert
 gets. And a gibbous moon is often up in the afternoon, so the moon is drawn
 in daylight too, as a pale wash against a bright sky.
 
+### Sand colour follows the erg
+
+The settings page already offered a curated list of deserts, but choosing
+one only set the sun's timing. Real ergs differ enormously in colour, so
+the palette now follows the choice:
+
+| | Deserts |
+|---|---|
+| Golden | the Sahara, Arabia, the Thar |
+| Red | the Namib, the Simpson, Erg Chebbi |
+| Pale | White Sands, the Taklamakan |
+| Stone | the Atacama, the Tengger |
+
+Each of the twenty-seven presets carries its own colour, so picking a
+desert sets a sensible one; it can still be changed afterwards.
+
+Every pair was checked against the display's four levels per channel before
+being settled on. Red's lit sand lands on a solid (FF,AA,55) in all sixteen
+dither cells, which is what makes it read as rust rather than a muddy
+orange. Pale comes out neutral to cool, which here is wanted rather than a
+fault -- gypsum in shadow really is blue-grey.
+
+Night is deliberately not varied. Moonlight desaturates everything, so a
+rust dune and a gypsum one look much alike under it.
+
 ### Sun and moon outlines
 
 The discs are ringed in the shadow colour where they cross the clock, so

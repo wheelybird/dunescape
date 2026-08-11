@@ -13,15 +13,18 @@
 #define DEFAULT_LON -6
 #define DEFAULT_TIMESIZE 1 // 0 = small, 1 = medium, 2 = large
 #define DEFAULT_WIND 2     // see WIND_SCALE below
+#define DEFAULT_SAND 0     // 0 = golden; see SAND_PAL
 #define PERSIST_KEY_LAT 0
 #define PERSIST_KEY_LON 1
 #define PERSIST_KEY_TIMESIZE 2
 #define PERSIST_KEY_WIND 3
+#define PERSIST_KEY_SAND 4
 static int32_t s_lat = DEFAULT_LAT;
 static int32_t s_lon = DEFAULT_LON; // degrees east, -180..180
 static int32_t s_lon_correction = 0; // minutes offset for solar time
 static int32_t s_time_size = DEFAULT_TIMESIZE;
 static int32_t s_wind = DEFAULT_WIND;
+static int32_t s_sand = DEFAULT_SAND;
 
 // How fast the dunes drift and reshape, as a permille multiplier on the
 // original rate. The dominant ridge wave takes about 5 hours to travel a
@@ -121,13 +124,13 @@ static const uint16_t WIND_SCALE[WIND_LEVELS] = {25, 79, 250, 791, 2500};
 // rather than dithering through a washed pink, and lean harder on the
 // horizon glow. Left alone elsewhere, where the palette already reads true.
 #if defined(PBL_PLATFORM_EMERY)
-  #define SUNSET_SKY_BLUE  30
-  #define SUNSET_SAND_BLUE 85
-  #define GLOW_BLEND       550
+  #define SUNSET_SKY_BLUE 30
+  #define SAND_WARM       20   // blue pulled out of the sunset sand
+  #define GLOW_BLEND      550
 #else
-  #define SUNSET_SKY_BLUE  60
-  #define SUNSET_SAND_BLUE 105
-  #define GLOW_BLEND       400
+  #define SUNSET_SKY_BLUE 60
+  #define SAND_WARM       0
+  #define GLOW_BLEND      400
 #endif
 
 // Scrim: the sky (and sand, where it reaches) is darkened behind the time
@@ -483,6 +486,32 @@ static Col col_scrim(Col c, int py) {
                (int16_t)(c.b * k / 1000)};
 }
 
+// --- Sand palettes ---
+// Ergs differ enormously in colour, so the location picker chooses one of
+// these rather than only setting the sun's timing.
+//
+// Night is deliberately not varied. Moonlight desaturates everything, so a
+// rust dune and a gypsum one look much alike under it, and the night palette
+// is already doing work for the moon's phase.
+//
+// Every pair below was checked against the display's four levels per channel
+// before being committed to. The warm ends stay clear of the boundaries where
+// a channel dithers between two levels and reads as the desaturated average.
+#define SAND_VARIANTS 4
+typedef struct { Col day_dk, day_lt, set_dk, set_lt; } SandPal;
+static const SandPal SAND_PAL[SAND_VARIANTS] = {
+  // Golden -- the Sahara, Arabia, the Thar
+  { {105, 72, 12}, {255, 246, 178}, {70, 42, 18}, {255, 205, 105 - SAND_WARM} },
+  // Red -- the Namib, the Simpson, Erg Chebbi. Lit sand lands on a solid
+  // (FF,AA,55) in every dither cell, which is why it reads as proper rust.
+  { { 85, 35, 10}, {255, 170,  85}, {58, 24, 10}, {255, 150,  70 - SAND_WARM} },
+  // Pale -- White Sands, the Taklamakan. Neutral here is wanted, not a
+  // fault: gypsum in shadow really is blue-grey.
+  { { 85, 92,120}, {255, 252, 245}, {62, 58, 70}, {255, 215, 175 - SAND_WARM} },
+  // Stone -- the Atacama, the Tengger
+  { { 68, 62, 52}, {228, 216, 190}, {52, 44, 36}, {245, 195, 150 - SAND_WARM} },
+};
+
 // --- Palette ---
 typedef struct { Col sky_top, sky_bot, sand_dk, sand_lt; } Pal;
 
@@ -502,12 +531,13 @@ static Pal get_pal(int32_t alt) {
   Col NL = {(int16_t)(88 + ml * 100 / 1000),
             (int16_t)(92 + ml * 100 / 1000),
             (int16_t)(108 + ml * 100 / 1000)};
+  const SandPal *sp = &SAND_PAL[clamp32(s_sand, 0, SAND_VARIANTS - 1)];
   Col ST = {60,20,60},   SB = {255,120,SUNSET_SKY_BLUE};
-  Col SD = {70,42,18},   SL = {255,205,SUNSET_SAND_BLUE};
+  Col SD = sp->set_dk,   SL = sp->set_lt;
   Col DT = {30,100,200}, DB = {150,210,255};
   // The lit and shaded ends are deliberately far apart: each channel only has
   // four levels, so a narrow range collapses to a single step once dithered.
-  Col DD = {105,72,12},  DL = {255,246,178};
+  Col DD = sp->day_dk,   DL = sp->day_lt;
 
   if (alt < -12000)
     return (Pal){NT, NB, ND, NL};
@@ -1357,6 +1387,7 @@ extern uint32_t MESSAGE_KEY_LAT;
 extern uint32_t MESSAGE_KEY_LON;
 extern uint32_t MESSAGE_KEY_TIMESIZE;
 extern uint32_t MESSAGE_KEY_WIND;
+extern uint32_t MESSAGE_KEY_SAND;
 
 static void inbox_received_handler(DictionaryIterator *iter, void *context) {
   Tuple *lat_tuple = dict_find(iter, MESSAGE_KEY_LAT);
@@ -1390,6 +1421,11 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
     s_wind = clamp32(wind_tuple->value->int32, 0, WIND_LEVELS - 1);
     persist_write_int(PERSIST_KEY_WIND, s_wind);
   }
+  Tuple *sand_tuple = dict_find(iter, MESSAGE_KEY_SAND);
+  if (sand_tuple) {
+    s_sand = clamp32(sand_tuple->value->int32, 0, SAND_VARIANTS - 1);
+    persist_write_int(PERSIST_KEY_SAND, s_sand);
+  }
   layer_mark_dirty(s_canvas);
 }
 
@@ -1415,6 +1451,10 @@ static void init(void) {
   if (persist_exists(PERSIST_KEY_WIND)) {
     s_wind = persist_read_int(PERSIST_KEY_WIND);
     if (s_wind < 0 || s_wind >= WIND_LEVELS) s_wind = DEFAULT_WIND;
+  }
+  if (persist_exists(PERSIST_KEY_SAND)) {
+    s_sand = persist_read_int(PERSIST_KEY_SAND);
+    if (s_sand < 0 || s_sand >= SAND_VARIANTS) s_sand = DEFAULT_SAND;
   }
   update_lon_correction();
 

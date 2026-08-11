@@ -19,6 +19,10 @@ Pebble.addEventListener('ready', function() {
   if (wind !== null) {
     msg.WIND = parseInt(wind, 10);
   }
+  var sand = localStorage.getItem('sand');
+  if (sand !== null) {
+    msg.SAND = parseInt(sand, 10);
+  }
   if (Object.keys(msg).length > 0) {
     Pebble.sendAppMessage(msg);
   }
@@ -43,9 +47,11 @@ Pebble.addEventListener('showConfiguration', function() {
   var dLon = localStorage.getItem('detected_lon') || '';
   var currentWind = localStorage.getItem('wind');
   if (currentWind === null) currentWind = '2';
+  var currentSand = localStorage.getItem('sand');
+  if (currentSand === null) currentSand = '0';
   var url = 'data:text/html,' + encodeURIComponent(
     generateConfigPage(currentLat, currentLon, currentSize, currentWind,
-                       dLat, dLon));
+                       currentSand, dLat, dLon));
   Pebble.openURL(url);
 });
 
@@ -62,10 +68,12 @@ Pebble.addEventListener('webviewclosed', function(e) {
     var lon = parseInt(config.lon, 10);
     var timesize = parseInt(config.timesize, 10);
     var wind = parseInt(config.wind, 10);
+    var sand = parseInt(config.sand, 10);
     if (isNaN(lat)) lat = 25;
     if (isNaN(lon)) lon = -6;
     if (isNaN(timesize)) timesize = 1;
     if (isNaN(wind)) wind = 2;
+    if (isNaN(sand)) sand = 0;
     if (lat < -90) lat = -90;
     if (lat > 90) lat = 90;
     if (lon < -180) lon = -180;
@@ -74,16 +82,21 @@ Pebble.addEventListener('webviewclosed', function(e) {
     if (timesize > 2) timesize = 2;
     if (wind < 0) wind = 0;
     if (wind > 4) wind = 4;
+    if (sand < 0) sand = 0;
+    if (sand > 3) sand = 3;
     localStorage.setItem('lat', lat.toString());
     localStorage.setItem('lon', lon.toString());
     localStorage.setItem('timesize', timesize.toString());
     localStorage.setItem('wind', wind.toString());
+    localStorage.setItem('sand', sand.toString());
 
     Pebble.sendAppMessage({
-      'LAT': lat, 'LON': lon, 'TIMESIZE': timesize, 'WIND': wind
+      'LAT': lat, 'LON': lon, 'TIMESIZE': timesize, 'WIND': wind,
+      'SAND': sand
     }, function() {
       console.log('Config sent: lat=' + lat + ' lon=' + lon
-                  + ' timesize=' + timesize + ' wind=' + wind);
+                  + ' timesize=' + timesize + ' wind=' + wind
+                  + ' sand=' + sand);
     }, function(err) {
       console.log('Config send failed: ' + JSON.stringify(err));
     });
@@ -102,6 +115,25 @@ var WINDS = [
   ['3', 'Shamal', 'about 6 hours'],
   ['4', 'Haboob', 'about 2 hours']
 ];
+
+// Ergs differ enormously in colour; each preset below carries its own.
+var SANDS = [
+  ['0', 'Golden', 'the Sahara, Arabia, the Thar'],
+  ['1', 'Red', 'the Namib, the Simpson, Erg Chebbi'],
+  ['2', 'Pale', 'White Sands, the Taklamakan'],
+  ['3', 'Stone', 'the Atacama, the Tengger']
+];
+
+function sandOptions(currentSand) {
+  var out = [];
+  for (var i = 0; i < SANDS.length; i++) {
+    var w = SANDS[i];
+    out.push('<option value="' + w[0] + '"'
+      + (w[0] === currentSand ? ' selected' : '') + '>'
+      + w[1] + ' \u2014 ' + w[2] + '</option>');
+  }
+  return out.join('');
+}
 
 function windOptions(currentWind) {
   var out = [];
@@ -122,7 +154,7 @@ function sizeBtn(value, label, currentSize) {
 }
 
 function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
-                            dLat, dLon) {
+                            currentSand, dLat, dLon) {
   var hasDetected = (dLat !== '' && dLon !== '');
   var locateBtn = hasDetected
     ? '<button class="locate" onclick="useDetected()">'
@@ -196,6 +228,17 @@ function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
     '',
     '<hr>',
     '',
+    '<div class="field">',
+    '<h2>Sand colour</h2>',
+    '<select id="sand">',
+    sandOptions(currentSand),
+    '</select>',
+    '<div class="note">Choosing an erg below sets this to match that ',
+    'desert. Change it afterwards if you would rather have another.</div>',
+    '</div>',
+    '',
+    '<hr>',
+    '',
     '<p>Set the location for the solar and lunar cycle. Selecting your ',
     'location or an erg below will update the coordinates. You can also ',
     'edit the latitude and longitude directly.</p>',
@@ -210,43 +253,43 @@ function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
     '<select id="preset" onchange="applyPreset(this.value)">',
     '<option value="">-- Select --</option>',
     '<optgroup label="Sahara">',
-    '<option value="31,-4">Erg Chebbi, Morocco</option>',
-    '<option value="30,-3">Erg Chegaga, Morocco</option>',
-    '<option value="33,7">Grand Erg Oriental, Algeria</option>',
-    '<option value="30,0">Grand Erg Occidental, Algeria</option>',
-    '<option value="26,-1">Erg Chech, Algeria/Mali</option>',
-    '<option value="26,12">Ubari Sand Sea, Libya</option>',
-    '<option value="25,13">Idhan Murzuq, Libya</option>',
-    '<option value="18,10">T\u00e9n\u00e9r\u00e9, Niger</option>',
-    '<option value="19,36">Tin-Toumma, Niger</option>',
-    '<option value="16,-17">Lompoul, Senegal</option>',
+    '<option value="31,-4,1">Erg Chebbi, Morocco</option>',
+    '<option value="30,-3,0">Erg Chegaga, Morocco</option>',
+    '<option value="33,7,0">Grand Erg Oriental, Algeria</option>',
+    '<option value="30,0,0">Grand Erg Occidental, Algeria</option>',
+    '<option value="26,-1,0">Erg Chech, Algeria/Mali</option>',
+    '<option value="26,12,0">Ubari Sand Sea, Libya</option>',
+    '<option value="25,13,0">Idhan Murzuq, Libya</option>',
+    '<option value="18,10,0">T\u00e9n\u00e9r\u00e9, Niger</option>',
+    '<option value="19,36,0">Tin-Toumma, Niger</option>',
+    '<option value="16,-17,1">Lompoul, Senegal</option>',
     '</optgroup>',
     '<optgroup label="Arabia &amp; Middle East">',
-    '<option value="21,53">Rub\u2019 al Khali (Empty Quarter)</option>',
-    '<option value="29,41">An Nafud, Saudi Arabia</option>',
-    '<option value="22,56">Sharqiya Sands, Oman</option>',
+    '<option value="21,53,1">Rub\u2019 al Khali (Empty Quarter)</option>',
+    '<option value="29,41,1">An Nafud, Saudi Arabia</option>',
+    '<option value="22,56,0">Sharqiya Sands, Oman</option>',
     '</optgroup>',
     '<optgroup label="Namibia &amp; Southern Africa">',
-    '<option value="-25,15">Sossusvlei / Deadvlei</option>',
-    '<option value="-20,13">Skeleton Coast</option>',
-    '<option value="-24,15">Namib Sand Sea</option>',
+    '<option value="-25,15,1">Sossusvlei / Deadvlei</option>',
+    '<option value="-20,13,2">Skeleton Coast</option>',
+    '<option value="-24,15,1">Namib Sand Sea</option>',
     '</optgroup>',
     '<optgroup label="Asia">',
-    '<option value="28,71">Thar Desert, India</option>',
-    '<option value="27,73">Cholistan, Pakistan</option>',
-    '<option value="38,82">Taklamakan, China</option>',
-    '<option value="42,101">Badain Jaran, China</option>',
-    '<option value="41,104">Tengger, China</option>',
-    '<option value="34,53">Maranjab, Iran</option>',
+    '<option value="28,71,0">Thar Desert, India</option>',
+    '<option value="27,73,0">Cholistan, Pakistan</option>',
+    '<option value="38,82,2">Taklamakan, China</option>',
+    '<option value="42,101,0">Badain Jaran, China</option>',
+    '<option value="41,104,3">Tengger, China</option>',
+    '<option value="34,53,0">Maranjab, Iran</option>',
     '</optgroup>',
     '<optgroup label="Americas">',
-    '<option value="31,-113">Gran Desierto de Altar, Mexico</option>',
-    '<option value="32,-106">White Sands, New Mexico</option>',
-    '<option value="-30,-70">Atacama, Chile</option>',
+    '<option value="31,-113,0">Gran Desierto de Altar, Mexico</option>',
+    '<option value="32,-106,2">White Sands, New Mexico</option>',
+    '<option value="-30,-70,3">Atacama, Chile</option>',
     '</optgroup>',
     '<optgroup label="Australia">',
-    '<option value="-25,137">Simpson Desert</option>',
-    '<option value="-22,120">Great Sandy Desert</option>',
+    '<option value="-25,137,1">Simpson Desert</option>',
+    '<option value="-22,120,1">Great Sandy Desert</option>',
     '</optgroup>',
     '</select></div>',
     '',
@@ -283,6 +326,7 @@ function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
     '  var parts=val.split(",");',
     '  document.getElementById("lat").value=parts[0];',
     '  document.getElementById("lon").value=parts[1];',
+    '  if(parts.length>2)document.getElementById("sand").value=parts[2];',
     '}',
     'var timesize="' + currentSize + '";',
     'function pickSize(v){',
@@ -297,7 +341,8 @@ function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
     '  var lat=document.getElementById("lat").value;',
     '  var lon=document.getElementById("lon").value;',
     '  var wind=document.getElementById("wind").value;',
-    '  var result=JSON.stringify({lat:lat,lon:lon,timesize:timesize,wind:wind});',
+    '  var sand=document.getElementById("sand").value;',
+    '  var result=JSON.stringify({lat:lat,lon:lon,timesize:timesize,wind:wind,sand:sand});',
     '  window.location.href="pebblejs://close#"+encodeURIComponent(result);',
     '}',
     '</script></body></html>'
