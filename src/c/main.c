@@ -265,9 +265,11 @@ static int32_t scrim_at(int py) {
 #define MIRAGE_ALT_LO  38000   // starts to form above this sun altitude
 #define MIRAGE_ALT_HI  58000   // fully formed by here
 #define MIRAGE_MAX     820     // how far the band goes towards sky colour
-#define MIRAGE_ROWS_D  13      // band depth = H / MIRAGE_ROWS_D
+#define MIRAGE_ROWS_D  11      // band depth = H / MIRAGE_ROWS_D
 #define MIRAGE_SOLID   600     // fraction of the band held at full strength
-#define MIRAGE_CYC_X   17      // wobble across the display, tenths of a cycle
+#define MIRAGE_CYC_X   17      // shoreline wobble, tenths of a cycle
+#define MIRAGE_DROP_D  22      // waterline sits H / MIRAGE_DROP_D below mean crest
+#define MIRAGE_WOB_D   70      // shoreline wobble amplitude = H / MIRAGE_WOB_D
 #define DUNE_PHASE_BITS 16          // phase is in 1/65536 of a turn
 #define FLANK_TAB 256               // indexed by rows below the crest
 
@@ -653,41 +655,101 @@ static void draw_disc(GContext *ctx, const Disc *d, int W, int H) {
   }
 }
 
-// Redraw the disc over the top of the clock, ringed in the shadow colour, for
-// the rows the text occupies. Without this the sun and moon spend most of
-// their arc hidden behind the digits, which got much worse once the font grew.
-//
-// The disc goes in front rather than the digits being punched through it: the
-// discs are smaller than the thickest digit strokes, so a knockout leaves them
-// as dark blobs whenever they land mid-stroke. The rim is what keeps the disc
-// from merging into the cream of a digit.
-static void overlay_disc(GContext *ctx, const Disc *d, int W, int H,
-                         int band_top, int band_bot, GColor dark) {
-  int y0 = d->cy - d->rad - 2, y1 = d->cy + d->rad + 2;
-  if (y0 < band_top) y0 = band_top;
-  if (y1 > band_bot) y1 = band_bot;
-  if (y0 > y1) return;
+// Largest disc bbox plus a two pixel ring, for the snapshot buffers below
+#define DISC_SNAP_MAX 24
 
-  for (int py = y0; py <= y1; py++) {
-    for (int px = d->cx - d->rad - 2; px <= d->cx + d->rad + 2; px++) {
-      GColor c;
-      if (disc_pixel(d, px, py, W, H, &c)) {
-        graphics_context_set_stroke_color(ctx, c);
-        graphics_draw_pixel(ctx, GPoint(px, py));
-        continue;
-      }
-      // Rim: just outside the lit area, following the moon's terminator too
-      if (px < 0 || px >= W || py < 0 || py >= H) continue;
-      bool touches = false;
-      for (int ny = py - 2; ny <= py + 2 && !touches; ny++)
-        for (int nx = px - 2; nx <= px + 2 && !touches; nx++)
-          if (disc_pixel(d, nx, ny, W, H, &c)) touches = true;
-      if (touches) {
-        graphics_context_set_stroke_color(ctx, dark);
-        graphics_draw_pixel(ctx, GPoint(px, py));
-      }
+// What the scene looked like around each disc just before the text was
+// drawn. Comparing a pixel against its own earlier value is exact; testing
+// it against the text colour is not, because midday sand quantises to the
+// very same cream.
+static uint8_t s_disc_snap[2][DISC_SNAP_MAX * DISC_SNAP_MAX];
+
+static void snapshot_disc(GContext *ctx, const Disc *d, int slot, int W, int H) {
+  int r2 = d->rad + 2;
+  int n = 2 * r2 + 1;
+  if (n > DISC_SNAP_MAX) n = DISC_SNAP_MAX;
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (!fb) return;
+  for (int j = 0; j < n; j++) {
+    int py = d->cy - r2 + j;
+    uint8_t *dst = &s_disc_snap[slot][j * DISC_SNAP_MAX];
+    if (py < 0 || py >= H) continue;
+    GBitmapDataRowInfo info = gbitmap_get_data_row_info(fb, py);
+    for (int i = 0; i < n; i++) {
+      int px = d->cx - r2 + i;
+      if (px < info.min_x || px > info.max_x) continue;
+#if defined(PBL_COLOR)
+      dst[i] = info.data[px];
+#else
+      dst[i] = (((uint8_t *)info.data)[px >> 3] >> (px & 7)) & 1;
+#endif
     }
   }
+  graphics_release_frame_buffer(ctx, fb);
+}
+
+// Put the disc back on top of the clock, and ring it -- but only where the
+// text is actually against it. A rim drawn all the way round appears as a
+// heavy black circle tracking across the sky whether or not it has anything
+// to be separated from; the ring is only there to stop the disc merging
+// into the cream of a digit.
+static void overlay_disc(GContext *ctx, const Disc *d, int slot, int W, int H,
+                         int band_top, int band_bot, GColor dark, bool rim) {
+  int r2 = d->rad + 2;
+  int n = 2 * r2 + 1;
+  if (n > DISC_SNAP_MAX) n = DISC_SNAP_MAX;
+
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (!fb) return;
+
+  for (int j = 0; j < n; j++) {
+    int py = d->cy - r2 + j;
+    if (py < band_top || py > band_bot || py < 0 || py >= H) continue;
+    const uint8_t *was = &s_disc_snap[slot][j * DISC_SNAP_MAX];
+    GBitmapDataRowInfo info = gbitmap_get_data_row_info(fb, py);
+
+    for (int i = 0; i < n; i++) {
+      int px = d->cx - r2 + i;
+      if (px < info.min_x || px > info.max_x) continue;
+
+      GColor c;
+      if (disc_pixel(d, px, py, W, H, &c)) {
+#if defined(PBL_COLOR)
+        info.data[px] = c.argb;
+#else
+        uint8_t *row = (uint8_t *)info.data;
+        uint8_t m = 1 << (px & 7);
+        if (gcolor_equal(c, GColorWhite)) row[px >> 3] |= m;
+        else row[px >> 3] &= ~m;
+#endif
+        continue;
+      }
+      if (!rim) continue;
+
+      // Outside the lit disc: rim it only if the text put something here
+#if defined(PBL_COLOR)
+      bool touched = (info.data[px] != was[i]);
+#else
+      uint8_t *row = (uint8_t *)info.data;
+      bool touched = ((((row[px >> 3] >> (px & 7)) & 1) != was[i]));
+#endif
+      if (!touched) continue;
+
+      bool near_disc = false;
+      for (int ny = py - 2; ny <= py + 2 && !near_disc; ny++)
+        for (int nx = px - 2; nx <= px + 2 && !near_disc; nx++)
+          if (disc_pixel(d, nx, ny, W, H, &c)) near_disc = true;
+      if (!near_disc) continue;
+
+#if defined(PBL_COLOR)
+      info.data[px] = dark.argb;
+#else
+      row[px >> 3] &= ~(1 << (px & 7));
+#endif
+    }
+  }
+
+  graphics_release_frame_buffer(ctx, fb);
 }
 
 // --- Outlined text ---
@@ -1051,6 +1113,12 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   int32_t mirage_step = 65536 * MIRAGE_CYC_X / 10 / W;
   int mirage_rows = H / MIRAGE_ROWS_D;
   if (mirage_rows < 4) mirage_rows = 4;
+  // A waterline, at a fixed height, that the dunes stand out of. Keying it
+  // to the crest instead made it trace every undulation, which reads as
+  // icing along the top of the dunes rather than water lying between them.
+  int mirage_y = avg_ridge + H / MIRAGE_DROP_D;
+  int mirage_wob = H / MIRAGE_WOB_D;
+  if (mirage_wob < 1) mirage_wob = 1;
 
   for (int py = min_ridge; py < H; py++) {
     int32_t wy = (int32_t)py * 10000 / H;
@@ -1072,20 +1140,19 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 
       // The swell has no phase term in u, so it runs straight down the fall
       // line as a lobe rather than banding across the flank.
-      // The band sits just under the skyline, where the sand is furthest
-      // off. Its depth wobbles along the ridge so it does not read as a
-      // drawn rectangle, and it is held at full strength for most of its
-      // depth so the bulk of it is properly sky-coloured rather than
-      // trailing through the neutral greys in between.
+      // Held at full strength for most of its depth so the bulk of it is
+      // properly sky-coloured, rather than trailing through the neutral
+      // greys that lie between sand and sky.
       int32_t mir = 0;
       if (mirage_k) {
-        int wob = lut_sin(mirage_step * px + s_dune_phase) * mirage_rows
-                  / 3000;
-        int len = mirage_rows + wob;
-        if (u < len) {
-          int solid = len * MIRAGE_SOLID / 1000;
-          mir = (u <= solid) ? 1000
-                             : (len - u) * 1000 / (len - solid + 1);
+        int top = mirage_y
+                + lut_sin(mirage_step * px + s_dune_phase) * mirage_wob / 1000;
+        int below = py - top;
+        if (below >= 0 && below < mirage_rows) {
+          int solid = mirage_rows * MIRAGE_SOLID / 1000;
+          mir = (below <= solid)
+                ? 1000
+                : (mirage_rows - below) * 1000 / (mirage_rows - solid + 1);
           mir = mir * mirage_k / 1000 * MIRAGE_MAX / 1000;
         }
       }
@@ -1180,6 +1247,11 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     }
   }
 
+  // Record the scene around each disc before the text lands, so the rim can
+  // be limited to where the two actually meet.
+  if (has_sun) snapshot_disc(ctx, &sun_disc, 0, W, H);
+  if (has_moon) snapshot_disc(ctx, &moon_disc, 1, W, H);
+
   // --- Text colours ---
   // Warm cream by day, near-white at night. Both sit at the top of the
   // display's luminance range, which is what carries on the real e-paper
@@ -1243,9 +1315,13 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   // discs spend most of their arc hidden by the text, which got noticeably
   // worse once the font grew.
   if (has_sun)
-    overlay_disc(ctx, &sun_disc, W, H, band_top, band_bot, shadow_col);
-  if (has_moon)
-    overlay_disc(ctx, &moon_disc, W, H, band_top, band_bot, shadow_col);
+    overlay_disc(ctx, &sun_disc, 0, W, H, band_top, band_bot, shadow_col, true);
+  // A daytime moon is not brought forward at all. It is faint enough that
+  // its colour is mostly sky, so drawing it over a digit would punch a dark
+  // hole through the clock rather than showing a moon. Let the text cover
+  // it -- which is also what happens when you look up.
+  if (has_moon && alt < 0)
+    overlay_disc(ctx, &moon_disc, 1, W, H, band_top, band_bot, shadow_col, true);
 
   // --- Bluetooth disconnect indicator ---
   // Small empty circle on the dune. Square displays: bottom-right.
