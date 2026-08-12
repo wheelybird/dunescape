@@ -81,46 +81,53 @@ static const uint16_t WIND_SCALE[WIND_LEVELS] = {25, 79, 250, 791, 2500};
 // the full diameter -- and so the tallest glyph stays inside the platform's
 // MAX_FONT_GLYPH_SIZE budget (256 bytes, 512 on emery/gabbro).
 #if PBL_DISPLAY_WIDTH >= 260          // gabbro: 260x260 round
-  #define TIME_FONT_ID_S  RESOURCE_ID_FONT_DUNE_64
-  #define TIME_FONT_ID_M  RESOURCE_ID_FONT_DUNE_76
-  #define TIME_FONT_ID_L  RESOURCE_ID_FONT_DUNE_88
-  static const uint8_t TIME_FONT_H[3]   = {64, 76, 88};
-  static const uint8_t TIME_FONT_TOP[3] = {44, 42, 40};
-  #define DATE_FONT_KEY   FONT_KEY_GOTHIC_28_BOLD
-  #define DATE_H          32
+  #define TIME_FONT_ID_S  RESOURCE_ID_FONT_DUNE_44
+  #define TIME_FONT_ID_M  RESOURCE_ID_FONT_DUNE_58
+  #define TIME_FONT_ID_L  RESOURCE_ID_FONT_DUNE_74
+  static const uint8_t TIME_FONT_H[3]   = {44, 58, 74};
+  static const uint8_t TIME_FONT_TOP[3] = {20, 26, 34};
+  static const char *const DATE_FONT[3] = {
+    FONT_KEY_GOTHIC_28_BOLD, FONT_KEY_GOTHIC_28_BOLD, FONT_KEY_GOTHIC_28_BOLD };
+  static const uint8_t DATE_HT[3]       = {32, 32, 32};
   #define AMPM_FONT_KEY   FONT_KEY_GOTHIC_24_BOLD
   #define AMPM_H          26
   #define EDGE_INSET      34
 #elif PBL_DISPLAY_WIDTH >= 200        // emery: 200x228
-  #define TIME_FONT_ID_S  RESOURCE_ID_FONT_DUNE_56
-  #define TIME_FONT_ID_M  RESOURCE_ID_FONT_DUNE_68
-  #define TIME_FONT_ID_L  RESOURCE_ID_FONT_DUNE_80
-  static const uint8_t TIME_FONT_H[3]   = {56, 68, 80};
-  static const uint8_t TIME_FONT_TOP[3] = {8, 6, 4};
-  #define DATE_FONT_KEY   FONT_KEY_GOTHIC_24_BOLD
-  #define DATE_H          28
+  #define TIME_FONT_ID_S  RESOURCE_ID_FONT_DUNE_42
+  #define TIME_FONT_ID_M  RESOURCE_ID_FONT_DUNE_57
+  #define TIME_FONT_ID_L  RESOURCE_ID_FONT_DUNE_76
+  static const uint8_t TIME_FONT_H[3]   = {42, 57, 76};
+  static const uint8_t TIME_FONT_TOP[3] = {11, 7, 6};
+  static const char *const DATE_FONT[3] = {
+    FONT_KEY_GOTHIC_24_BOLD, FONT_KEY_GOTHIC_24_BOLD, FONT_KEY_GOTHIC_24_BOLD };
+  static const uint8_t DATE_HT[3]       = {28, 28, 28};
   #define AMPM_FONT_KEY   FONT_KEY_GOTHIC_18_BOLD
   #define AMPM_H          20
   #define EDGE_INSET      8
 #elif PBL_DISPLAY_WIDTH >= 180        // chalk: 180x180 round
-  #define TIME_FONT_ID_S  RESOURCE_ID_FONT_DUNE_44
-  #define TIME_FONT_ID_M  RESOURCE_ID_FONT_DUNE_52
-  #define TIME_FONT_ID_L  RESOURCE_ID_FONT_DUNE_60
-  static const uint8_t TIME_FONT_H[3]   = {44, 52, 60};
-  static const uint8_t TIME_FONT_TOP[3] = {26, 24, 24};
-  #define DATE_FONT_KEY   FONT_KEY_GOTHIC_24_BOLD
-  #define DATE_H          28
+  #define TIME_FONT_ID_S  RESOURCE_ID_FONT_DUNE_34
+  #define TIME_FONT_ID_M  RESOURCE_ID_FONT_DUNE_42
+  #define TIME_FONT_ID_L  RESOURCE_ID_FONT_DUNE_56
+  static const uint8_t TIME_FONT_H[3]   = {34, 42, 56};
+  static const uint8_t TIME_FONT_TOP[3] = {14, 20, 30};
+  static const char *const DATE_FONT[3] = {
+    FONT_KEY_GOTHIC_24_BOLD, FONT_KEY_GOTHIC_24_BOLD, FONT_KEY_GOTHIC_24_BOLD };
+  static const uint8_t DATE_HT[3]       = {28, 28, 28};
   #define AMPM_FONT_KEY   FONT_KEY_GOTHIC_18_BOLD
   #define AMPM_H          20
   #define EDGE_INSET      26
-#else                                 // aplite / basalt / diorite: 144x168
-  #define TIME_FONT_ID_S  RESOURCE_ID_FONT_DUNE_40
-  #define TIME_FONT_ID_M  RESOURCE_ID_FONT_DUNE_48
-  #define TIME_FONT_ID_L  RESOURCE_ID_FONT_DUNE_56
-  static const uint8_t TIME_FONT_H[3]   = {40, 48, 56};
-  static const uint8_t TIME_FONT_TOP[3] = {6, 4, 2};
-  #define DATE_FONT_KEY   FONT_KEY_ROBOTO_CONDENSED_21
-  #define DATE_H          24
+#else                                 // 144x168: aplite, basalt, diorite, flint
+  #define TIME_FONT_ID_S  RESOURCE_ID_FONT_DUNE_30
+  #define TIME_FONT_ID_M  RESOURCE_ID_FONT_DUNE_38
+  #define TIME_FONT_ID_L  RESOURCE_ID_FONT_DUNE_54
+  static const uint8_t TIME_FONT_H[3]   = {30, 38, 54};
+  static const uint8_t TIME_FONT_TOP[3] = {10, 7, 3};
+  // The date drops to a smaller face at the two smaller clock sizes. On a
+  // 144px display a 21px date alongside a 30px clock reads as competing with
+  // it rather than sitting under it.
+  static const char *const DATE_FONT[3] = {
+    FONT_KEY_GOTHIC_18_BOLD, FONT_KEY_GOTHIC_18_BOLD, FONT_KEY_ROBOTO_CONDENSED_21 };
+  static const uint8_t DATE_HT[3]       = {20, 20, 24};
   #define AMPM_FONT_KEY   FONT_KEY_GOTHIC_14
   #define AMPM_H          16
   #define EDGE_INSET      4
@@ -862,10 +869,11 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   int tsz = clamp32(s_time_size, 0, 2);
   int time_h = TIME_FONT_H[tsz];
   int time_top = TIME_FONT_TOP[tsz];
+  int date_h = DATE_HT[tsz];
   int date_top = time_top + time_h + DATE_GAP;
   int band_top = time_top - 2;
-  int band_bot = date_top + DATE_H + 2;
-  s_scrim_bot = date_top + DATE_H / 2;
+  int band_bot = date_top + date_h + 2;
+  s_scrim_bot = date_top + date_h / 2;
   s_scrim_fade = H / SCRIM_FADE_DIV;   // provisional; retuned to the horizon
 
   int32_t ha = sun_hour_angle(minute);
@@ -1272,7 +1280,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
         uint8_t qb = (sb < 85) ? 0x55 : (sb < 170) ? 0xAA : 0xFF;
         graphics_context_set_stroke_color(ctx, GColorFromRGB(qr, qg, qb));
 #else
-        (void)flicker; (void)sc;
+        (void)flicker; (void)sc; (void)vis;
         graphics_context_set_stroke_color(ctx, GColorWhite);
 #endif
         graphics_draw_pixel(ctx, GPoint(sx, sy));
@@ -1326,8 +1334,8 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   {
     static char dbuf[16];
     strftime(dbuf, sizeof(dbuf), "%a %e %b", &s_time);
-    GFont date_font = fonts_get_system_font(DATE_FONT_KEY);
-    draw_outlined(ctx, dbuf, date_font, GRect(0, date_top, W, DATE_H + 6),
+    GFont date_font = fonts_get_system_font(DATE_FONT[tsz]);
+    draw_outlined(ctx, dbuf, date_font, GRect(0, date_top, W, date_h + 6),
                   GTextAlignmentCenter, text_col, shadow_col, 1);
   }
 
@@ -1337,7 +1345,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     static char ampmbuf[3];
     strftime(ampmbuf, sizeof(ampmbuf), "%p", &s_time);
     GFont ampm_font = fonts_get_system_font(AMPM_FONT_KEY);
-    int ampm_y = date_top + (DATE_H - AMPM_H) / 2;
+    int ampm_y = date_top + (date_h - AMPM_H) / 2;
     draw_outlined(ctx, ampmbuf, ampm_font,
                   GRect(0, ampm_y, W - EDGE_INSET, AMPM_H + 6),
                   GTextAlignmentRight, text_col, shadow_col, 1);

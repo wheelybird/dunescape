@@ -22,7 +22,7 @@ An animated desert watchface for Pebble smartwatches. Dunescape renders a living
 
 ## Supported Platforms
 
-Aplite (OG Pebble), Basalt (Pebble Time), Chalk (Pebble Time Round), Diorite (Pebble 2), Emery (Pebble Time 2), and Gabbro (Pebble Round 2).
+Aplite (OG Pebble), Basalt (Pebble Time), Chalk (Pebble Time Round), Diorite (Pebble 2), Emery (Pebble Time 2), Flint (Pebble 2 Duo), and Gabbro (Pebble Round 2).
 
 ## Building
 

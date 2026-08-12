@@ -2,6 +2,32 @@
 
 ## v1.3
 
+### Clock sizes, and a clipping bug at midnight
+
+The widest time is 00:00, not 23:59. Oswald's digits are not tabular -- a
+zero is 33px where a one is 23px at a 60px face -- so 00:00 runs about 5%
+wider than the string the sizes had been checked against. Against the real
+worst case, the large clock was being clipped on Pebble Time Round, Pebble
+Time 2 and Pebble Round 2. Only at midnight, which is why no screenshot
+ever caught it.
+
+Every size on every platform is now solved against 00:00 including its 2px
+outline, and on the round watches against the chord width at the top of the
+digits rather than the full diameter. The tightest fit left is 6px.
+
+Small and medium are smaller across the board, and Pebble Round 2's ladder
+is rebalanced -- its small and medium were barely distinguishable and its
+large was overlarge -- with the whole block moved higher up the face.
+
+On the 144px watches the date drops to a smaller face at the two smaller
+clock sizes, where a 21px date alongside a 30px clock competed with it
+rather than sitting under it.
+
+### Pebble 2 Duo
+
+Added Flint as a build target. The SDK has supported it all along but it had
+never been listed, so it was never built.
+
 ### The moon is in the right part of the sky
 
 The moon used to be drawn exactly opposite the sun, which is full-moon
