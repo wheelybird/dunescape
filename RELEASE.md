@@ -71,6 +71,14 @@ a magnitude, skewed towards the faint end as a real sky is, and moonlight
 culls the faint ones first rather than dimming everything equally, because
 that is what it does. It only counts while the moon is above the horizon.
 
+Moonlit sand is now blue rather than grey. It was always meant to be, but
+the blue sat only about twelve above the other two channels, and that
+difference does not survive being quantised to four levels per channel:
+eleven of the sixteen dither cells came out neutral. Night rendered as
+though the watch had no colour at all -- 82% of the pixels were pure grey
+under a new moon. It is now 62%, and a moonlit dune reads as the blue it
+actually is.
+
 The sky is also about four times as densely populated as it was -- 27 stars
 on a Pebble Time 2 was a thin showing for the Sahara -- and about half of
 them are crowded into a band, which is the Milky Way.

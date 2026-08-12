@@ -543,12 +543,16 @@ static Pal get_pal(int32_t alt) {
   Col NB = {(int16_t)(10 + mi * 10 / 1000),
             (int16_t)(10 + mi * 10 / 1000),
             (int16_t)(40 + mi * 15 / 1000)};
-  Col ND = {(int16_t)(26 + ml * 44 / 1000),
-            (int16_t)(29 + ml * 44 / 1000),
-            (int16_t)(38 + ml * 46 / 1000)};
-  Col NL = {(int16_t)(88 + ml * 100 / 1000),
-            (int16_t)(92 + ml * 100 / 1000),
-            (int16_t)(108 + ml * 100 / 1000)};
+  // Moonlit sand is blue, and has to be pushed well into blue to stay that
+  // way: with the channels only 12 apart the difference did not survive
+  // quantising to four levels, and eleven of the sixteen dither cells came
+  // out neutral grey. Night rendered as though the watch had no colour.
+  Col ND = {(int16_t)(22 + ml * 38 / 1000),
+            (int16_t)(26 + ml * 38 / 1000),
+            (int16_t)(78 + ml * 57 / 1000)};
+  Col NL = {(int16_t)(80 + ml * 95 / 1000),
+            (int16_t)(86 + ml * 95 / 1000),
+            (int16_t)(152 + ml * 103 / 1000)};
   const SandPal *sp = &SAND_PAL[clamp32(s_sand, 0, SAND_VARIANTS - 1)];
   Col ST = {60,20,60},   SB = {255,120,SUNSET_SKY_BLUE};
   Col SD = sp->set_dk,   SL = sp->set_lt;
