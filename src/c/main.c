@@ -815,6 +815,108 @@ static void overlay_disc(GContext *ctx, const Disc *d, int slot, int W, int H,
   graphics_release_frame_buffer(ctx, fb);
 }
 
+// Split out of canvas_update deliberately. Held inline, this section's
+// locals shared one stack frame with every other part of the render, and on
+// the 64KB colour watches that frame plus the firmware's custom-font text
+// rendering ran the app's stack into its guard page.
+__attribute__((noinline))
+static void draw_sand(GContext *ctx, int W, int H, int min_ridge, int avg_ridge,
+                      const Pal *p, bool low_batt, int32_t l_up, int32_t l_x,
+                      int32_t l_z, int32_t relief) {
+  if (low_batt) {
+    // Flat sand: single colour per row, no per-pixel shading or dithering.
+    // Midpoint of the sand palette for a washed-out look.
+    Col flat_sand = col_lerp(p->sand_dk, p->sand_lt, 600);
+    for (int py = min_ridge; py < H; py++) {
+      Col fs = col_scrim(flat_sand, py);
+#if defined(PBL_COLOR)
+      GColor sand_gc = GColorFromRGB(dq(fs.r, 0), dq(fs.g, 0), dq(fs.b, 0));
+#else
+      int flum = (fs.r * 3 + fs.g * 6 + fs.b) / 10;
+      GColor sand_gc = (flum > 128) ? GColorWhite : GColorBlack;
+#endif
+      for (int px = 0; px < W; px++) {
+        if (py >= s_ridge[px]) {
+          // Draw a horizontal run from px to end of contiguous sand
+          int run_start = px;
+          while (px < W - 1 && py >= s_ridge[px + 1]) px++;
+          graphics_context_set_fill_color(ctx, sand_gc);
+          graphics_fill_rect(ctx, GRect(run_start, py, px - run_start + 1, 1), 0, GCornerNone);
+        }
+      }
+    }
+  } else {
+
+  // Shade the surface: dot the light against the normal of the flank,
+  // n = (-dh/dX, 1, -dh/dZ). No normalisation -- steeper faces run brighter
+  // and darker than they strictly should, which is the whole point on a
+  // display with four levels per channel.
+  build_flank_tables(H - min_ridge);
+  int32_t swell_step = 65536 * SWELL_CYC_X / 10 / W;
+
+
+  for (int py = min_ridge; py < H; py++) {
+    int32_t wy = (int32_t)py * 10000 / H;
+    int32_t row_k = 1000 - scrim_at(py);
+
+    // Aerial perspective is keyed to the mean skyline, since it is about
+    // distance rather than the shape of any one dune.
+    int32_t dh = wy - (int32_t)avg_ridge * 10000 / H;
+    int32_t haze = (dh < 700) ? (700 - dh) * DUNE_HAZE / 700 : 0;
+
+    for (int px = 0; px < W; px++) {
+      int rpx = s_ridge[px];
+      if (py < rpx) continue;
+
+      // Rows below this column's own crest -- the whole point, since every
+      // term below is a function of it and so follows the crest line.
+      int u = py - rpx;
+      if (u >= FLANK_TAB) u = FLANK_TAB - 1;
+
+      // The swell has no phase term in u, so it runs straight down the fall
+      // line as a lobe rather than banding across the flank.
+      int32_t cs = lut_cos(swell_step * px + s_dune_phase);
+      int32_t sw = cs * s_decay[u] / 1000;
+
+      int32_t dhdz = s_flank[u] + SWELL_AU * sw / 1000;
+      // Note the sign. Screen y grows downwards, so a crest that climbs to
+      // the right has a *falling* s_ridge, and the ground it stands on rises
+      // to the right. Get this backwards and every slope is lit from the
+      // wrong side: the face towards the sun goes dark and the one away from
+      // it lights up.
+      int32_t dhdx = SWELL_AX * sw / 1000
+                   - dhdz * s_ridge_slope[px] * CREST_TILT / 100000;
+
+      int32_t rel = (int32_t)(((int64_t)l_x * dhdx + (int64_t)l_z * dhdz)
+                              / 1000);
+      // The flat-ground term is held well below full weight, or an overhead
+      // sun floods every face to the top of the palette and the relief
+      // disappears exactly when the sand is brightest.
+      int32_t lit = clamp32(l_up * DUNE_KEY / 1000 - rel * relief / 1000,
+                            -1000, 1000);
+      int32_t f = DUNE_AMBIENT + (lit + 1000) * (1000 - DUNE_AMBIENT) / 2000;
+
+#if defined(PBL_BW)
+      // Narrower range than the colour path: one bit per pixel only dithers
+      // usefully near mid-grey, and the extremes go to solid blocks.
+      int grey = 58 + f * 148 / 1000;
+      if (haze) grey += (200 - grey) * haze / 1000;
+      grey = grey * row_k / 1000;
+      graphics_context_set_stroke_color(ctx, dgc(grey, grey, grey, px, py));
+#else
+      Col sand = col_lerp(p->sand_dk, p->sand_lt, f);
+      if (haze) sand = col_lerp(sand, p->sky_bot, haze);
+      graphics_context_set_stroke_color(ctx,
+        dgc(sand.r * row_k / 1000, sand.g * row_k / 1000,
+            sand.b * row_k / 1000, px, py));
+#endif
+      graphics_draw_pixel(ctx, GPoint(px, py));
+    }
+  }
+
+  } // end if (low_batt) else
+}
+
 // --- Outlined text ---
 // Pebble has no text stroke, so the string is drawn repeatedly in the
 // shadow colour at offsets around the origin before the fill pass. Ring 1
@@ -894,7 +996,8 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   int32_t moon_ha = ha - elong;
   int32_t moon_alt = body_altitude(moon_ha, moon_declination(s_day_of_year, elong));
   int32_t moon_x_w = body_x_world(moon_ha);
-  Pal pal = get_pal(alt);
+  static Pal pal;
+  pal = get_pal(alt);
   compute_ridge(W, H);
 
   // Light direction, as a unit-ish vector in (lateral, up, into-screen).
@@ -1045,7 +1148,9 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   }
 
   // --- Sun disc ---
-  Disc sun_disc;
+  // Static rather than local: as locals these two structs put 120 bytes on
+  // canvas_update's frame, which the 64KB colour watches cannot spare.
+  static Disc sun_disc;
   bool has_sun = false;
 #if FEAT_SUN_DISC
   if (alt > -3000) {
@@ -1087,7 +1192,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 #endif
 
   // --- Moon disc ---
-  Disc moon_disc;
+  static Disc moon_disc;
   bool has_moon = false;
 #if FEAT_MOON_DISC
   // Drawn whenever the moon is actually up, rather than whenever the sun is
@@ -1139,99 +1244,8 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   }
 #endif
 
-  // --- Sand ---
-  if (low_batt) {
-    // Flat sand: single colour per row, no per-pixel shading or dithering.
-    // Midpoint of the sand palette for a washed-out look.
-    Col flat_sand = col_lerp(pal.sand_dk, pal.sand_lt, 600);
-    for (int py = min_ridge; py < H; py++) {
-      Col fs = col_scrim(flat_sand, py);
-#if defined(PBL_COLOR)
-      GColor sand_gc = GColorFromRGB(dq(fs.r, 0), dq(fs.g, 0), dq(fs.b, 0));
-#else
-      int flum = (fs.r * 3 + fs.g * 6 + fs.b) / 10;
-      GColor sand_gc = (flum > 128) ? GColorWhite : GColorBlack;
-#endif
-      for (int px = 0; px < W; px++) {
-        if (py >= s_ridge[px]) {
-          // Draw a horizontal run from px to end of contiguous sand
-          int run_start = px;
-          while (px < W - 1 && py >= s_ridge[px + 1]) px++;
-          graphics_context_set_fill_color(ctx, sand_gc);
-          graphics_fill_rect(ctx, GRect(run_start, py, px - run_start + 1, 1), 0, GCornerNone);
-        }
-      }
-    }
-  } else {
-
-  // Shade the surface: dot the light against the normal of the flank,
-  // n = (-dh/dX, 1, -dh/dZ). No normalisation -- steeper faces run brighter
-  // and darker than they strictly should, which is the whole point on a
-  // display with four levels per channel.
-  build_flank_tables(H - min_ridge);
-  int32_t swell_step = 65536 * SWELL_CYC_X / 10 / W;
-
-
-  for (int py = min_ridge; py < H; py++) {
-    int32_t wy = (int32_t)py * 10000 / H;
-    int32_t row_k = 1000 - scrim_at(py);
-
-    // Aerial perspective is keyed to the mean skyline, since it is about
-    // distance rather than the shape of any one dune.
-    int32_t dh = wy - (int32_t)avg_ridge * 10000 / H;
-    int32_t haze = (dh < 700) ? (700 - dh) * DUNE_HAZE / 700 : 0;
-
-    for (int px = 0; px < W; px++) {
-      int rpx = s_ridge[px];
-      if (py < rpx) continue;
-
-      // Rows below this column's own crest -- the whole point, since every
-      // term below is a function of it and so follows the crest line.
-      int u = py - rpx;
-      if (u >= FLANK_TAB) u = FLANK_TAB - 1;
-
-      // The swell has no phase term in u, so it runs straight down the fall
-      // line as a lobe rather than banding across the flank.
-      int32_t cs = lut_cos(swell_step * px + s_dune_phase);
-      int32_t sw = cs * s_decay[u] / 1000;
-
-      int32_t dhdz = s_flank[u] + SWELL_AU * sw / 1000;
-      // Note the sign. Screen y grows downwards, so a crest that climbs to
-      // the right has a *falling* s_ridge, and the ground it stands on rises
-      // to the right. Get this backwards and every slope is lit from the
-      // wrong side: the face towards the sun goes dark and the one away from
-      // it lights up.
-      int32_t dhdx = SWELL_AX * sw / 1000
-                   - dhdz * s_ridge_slope[px] * CREST_TILT / 100000;
-
-      int32_t rel = (int32_t)(((int64_t)l_x * dhdx + (int64_t)l_z * dhdz)
-                              / 1000);
-      // The flat-ground term is held well below full weight, or an overhead
-      // sun floods every face to the top of the palette and the relief
-      // disappears exactly when the sand is brightest.
-      int32_t lit = clamp32(l_up * DUNE_KEY / 1000 - rel * relief / 1000,
-                            -1000, 1000);
-      int32_t f = DUNE_AMBIENT + (lit + 1000) * (1000 - DUNE_AMBIENT) / 2000;
-
-#if defined(PBL_BW)
-      // Narrower range than the colour path: one bit per pixel only dithers
-      // usefully near mid-grey, and the extremes go to solid blocks.
-      int grey = 58 + f * 148 / 1000;
-      if (haze) grey += (200 - grey) * haze / 1000;
-      grey = grey * row_k / 1000;
-      graphics_context_set_stroke_color(ctx, dgc(grey, grey, grey, px, py));
-#else
-      Col sand = col_lerp(pal.sand_dk, pal.sand_lt, f);
-      if (haze) sand = col_lerp(sand, pal.sky_bot, haze);
-      graphics_context_set_stroke_color(ctx,
-        dgc(sand.r * row_k / 1000, sand.g * row_k / 1000,
-            sand.b * row_k / 1000, px, py));
-#endif
-      graphics_draw_pixel(ctx, GPoint(px, py));
-    }
-  }
-
-  } // end if (low_batt) else
+  draw_sand(ctx, W, H, min_ridge, avg_ridge, &pal, low_batt, l_up, l_x,
+            l_z, relief);
 
   // --- Ridge outline (B&W only) ---
 #if defined(PBL_BW)
