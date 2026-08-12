@@ -54,19 +54,19 @@ the palette now follows the choice:
 
 | | Deserts |
 |---|---|
-| Golden | the Sahara, Arabia, the Thar |
-| Red | the Namib, the Simpson, Erg Chebbi |
-| Pale | White Sands, the Taklamakan |
-| Stone | the Atacama, the Tengger |
+| Sahara gold | also Arabia and the Thar. The default |
+| Namib red | also the Simpson and Erg Chebbi |
+| Gypsum white | White Sands and the Taklamakan |
+| Atacama stone | also the Tengger |
 
 Each of the twenty-seven presets carries its own colour, so picking a
 desert sets a sensible one; it can still be changed afterwards.
 
 Every pair was checked against the display's four levels per channel before
-being settled on. Red's lit sand lands on a solid (FF,AA,55) in all sixteen
+being settled on. Namib red's lit sand lands on a solid (FF,AA,55) in all sixteen
 dither cells, which is what makes it read as rust rather than a muddy
-orange. Pale comes out neutral to cool, which here is wanted rather than a
-fault -- gypsum in shadow really is blue-grey.
+orange. Gypsum white comes out neutral to cool, which here is wanted rather
+than a fault -- gypsum in shadow really is blue-grey.
 
 Night is deliberately not varied. Moonlight desaturates everything, so a
 rust dune and a gypsum one look much alike under it.

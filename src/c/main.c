@@ -25,7 +25,7 @@
 #define DEFAULT_LON -6
 #define DEFAULT_TIMESIZE 1 // 0 = small, 1 = medium, 2 = large
 #define DEFAULT_WIND 2     // see WIND_SCALE below
-#define DEFAULT_SAND 0     // 0 = golden; see SAND_PAL
+#define DEFAULT_SAND 0     // Sahara gold; see SAND_PAL
 #define PERSIST_KEY_LAT 0
 #define PERSIST_KEY_LON 1
 #define PERSIST_KEY_TIMESIZE 2
@@ -520,15 +520,15 @@ static Col col_scrim(Col c, int py) {
 #define SAND_VARIANTS 4
 typedef struct { Col day_dk, day_lt, set_dk, set_lt; } SandPal;
 static const SandPal SAND_PAL[SAND_VARIANTS] = {
-  // Golden -- the Sahara, Arabia, the Thar
+  // Sahara gold -- also Arabia and the Thar. The default.
   { {105, 72, 12}, {255, 246, 178}, {70, 42, 18}, {255, 205, 105 - SAND_WARM} },
-  // Red -- the Namib, the Simpson, Erg Chebbi. Lit sand lands on a solid
+  // Namib red -- also the Simpson and Erg Chebbi. Lit sand lands on a solid
   // (FF,AA,55) in every dither cell, which is why it reads as proper rust.
   { { 85, 35, 10}, {255, 170,  85}, {58, 24, 10}, {255, 150,  70 - SAND_WARM} },
-  // Pale -- White Sands, the Taklamakan. Neutral here is wanted, not a
-  // fault: gypsum in shadow really is blue-grey.
+  // Gypsum white -- White Sands and the Taklamakan. Neutral here is wanted,
+  // not a fault: gypsum in shadow really is blue-grey.
   { { 85, 92,120}, {255, 252, 245}, {62, 58, 70}, {255, 215, 175 - SAND_WARM} },
-  // Stone -- the Atacama, the Tengger
+  // Atacama stone -- also the Tengger
   { { 68, 62, 52}, {228, 216, 190}, {52, 44, 36}, {245, 195, 150 - SAND_WARM} },
 };
 

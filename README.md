@@ -15,7 +15,7 @@ An animated desert watchface for Pebble smartwatches. Dunescape renders a living
 - **Ordered dithering** for smooth colour gradients on Pebble's limited palette, with graceful fallback on black-and-white devices.
 - **Low battery mode** -- below 20% charge, the scene flattens to solid colours, reducing CPU load while serving as a visual indicator.
 - **Bluetooth disconnect indicator** -- a small filled circle on the dunes.
-- **Sand colour** -- golden, red, pale or stone, following the erg you pick: the Sahara is golden, the Namib rust red, White Sands nearly white, the Atacama stony.
+- **Sand colour** -- Sahara gold, Namib red, gypsum white or Atacama stone, following the erg you pick: the Sahara is golden, the Namib rust red, White Sands nearly white, the Atacama stony.
 - **Location settings** -- set your latitude and longitude from GPS, a curated list of the world's sandy deserts (ergs), or manual entry. Setting the longitude lets you see what the sky would look like at any location, regardless of your timezone.
 - **Adjustable wind speed** -- how fast the dunes drift and reshape, from Calm (the crest shifts about 16 pixels over a whole day) to Haboob (a full change of shape in about two hours), named after real desert winds. The screen redraws once a minute, so the landscape moves between glances rather than as you watch.
 - **Adjustable clock size** -- small, medium or large, set from the settings page. The clock is drawn in a heavy condensed face sized for each display, over a soft darkening of the sky that keeps it readable against a bright midday horizon.
