@@ -134,6 +134,27 @@ enough that its colour is mostly sky, so drawing it over a digit punched a
 dark hole through the clock rather than showing a moon. It now sits behind,
 which is also closer to how hard it is to pick out in a bright sky.
 
+### Blue tint correction for the Pebble Time 2
+
+Held side by side with an original Pebble Time on the same scene, the Time
+2's panel is visibly the bluer of the two. The sand that reads as warm gold
+on a Time comes out lavender-grey on a Time 2, and the backlight pushes it
+further still. The pale gypsum palette shows it worst, having the least
+colour of its own to hide behind.
+
+That is a white balance problem, so it gets a white balance answer. A new
+**Blue tint correction** setting scales each channel by the inverse of the
+panel's own gain -- blue down hardest, green a little, red lifted slightly
+so the scene warms rather than merely dims -- and it is applied at the point
+of dithering, so it reaches the sky, the sand, the sun, the glow and the
+stars alike rather than being patched into individual palettes.
+
+Five steps, from Off to Maximum. It is a setting and not a constant because
+the cast varies from panel to panel and only the wearer can judge their own;
+for the same reason it appears on the settings page for the Time 2 only. The
+note beside it suggests a warm white for the watch's own backlight colour,
+which is where the rest of the cast comes from.
+
 ### Notes
 
 The moon's declination comes from its ecliptic longitude, roughly the sun's

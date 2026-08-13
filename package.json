@@ -15,7 +15,8 @@
       "LON": 1,
       "TIMESIZE": 2,
       "WIND": 3,
-      "SAND": 4
+      "SAND": 4,
+      "TINT": 5
     },
     "targetPlatforms": [
       "aplite",

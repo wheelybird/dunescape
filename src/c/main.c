@@ -26,17 +26,20 @@
 #define DEFAULT_TIMESIZE 1 // 0 = small, 1 = medium, 2 = large
 #define DEFAULT_WIND 2     // see WIND_SCALE below
 #define DEFAULT_SAND 0     // Sahara gold; see SAND_PAL
+#define DEFAULT_TINT 0     // no correction; see TINT_R/G/B
 #define PERSIST_KEY_LAT 0
 #define PERSIST_KEY_LON 1
 #define PERSIST_KEY_TIMESIZE 2
 #define PERSIST_KEY_WIND 3
 #define PERSIST_KEY_SAND 4
+#define PERSIST_KEY_TINT 5
 static int32_t s_lat = DEFAULT_LAT;
 static int32_t s_lon = DEFAULT_LON; // degrees east, -180..180
 static int32_t s_lon_correction = 0; // minutes offset for solar time
 static int32_t s_time_size = DEFAULT_TIMESIZE;
 static int32_t s_wind = DEFAULT_WIND;
 static int32_t s_sand = DEFAULT_SAND;
+static int32_t s_tint = DEFAULT_TINT;
 
 // How fast the dunes drift and reshape, as a permille multiplier on the
 // original rate. The dominant ridge wave takes about 5 hours to travel a
@@ -356,9 +359,39 @@ static uint8_t dq(int val, int dither) {
   return 0xFF;
 }
 
+// --- Screen tint correction ---
+// The Pebble Time 2's panel sits well to the blue of the original Time's. Put
+// the two side by side on the same scene and the sand that reads as warm gold
+// on a Time comes out lavender-grey on a Time 2; the backlight pushes it
+// further still. That is a white balance problem, so it gets a white balance
+// answer: scale each channel by the inverse of the panel's own gain, before
+// quantising, so the colour that leaves the display is the one that was
+// designed. Applied here rather than to the palettes because it has to reach
+// the sky, the sand, the sun, the glow and the stars alike.
+//
+// Emery only, and off by default. The cast varies from panel to panel and only
+// the wearer can judge their own, so this is a setting rather than a constant.
+// The gains are deliberately not symmetric: red is lifted slightly to make up
+// the brightness the other two lose, which is what keeps the corrected scene
+// from simply going dim as well as warm.
+#define TINT_LEVELS 5
+#if defined(PBL_PLATFORM_EMERY)
+static const uint16_t TINT_R[TINT_LEVELS] = {1000, 1015, 1035, 1060, 1090};
+static const uint16_t TINT_G[TINT_LEVELS] = {1000,  975,  950,  920,  885};
+static const uint16_t TINT_B[TINT_LEVELS] = {1000,  880,  770,  660,  540};
+#endif
+
 static GColor dgc(int r, int g, int b, int px, int py) {
 #if defined(PBL_COLOR)
   int d = BAYER[py & 3][px & 3];
+#if defined(PBL_PLATFORM_EMERY)
+  // dq() saturates above 213, so the lifted red needs no clamp of its own.
+  if (s_tint > 0) {
+    r = r * TINT_R[s_tint] / 1000;
+    g = g * TINT_G[s_tint] / 1000;
+    b = b * TINT_B[s_tint] / 1000;
+  }
+#endif
   return GColorFromRGB(dq(r, d), dq(g, d), dq(b, d));
 #else
   int lum = (r * 3 + g * 6 + b) / 10;
@@ -505,6 +538,20 @@ static Col col_scrim(Col c, int py) {
                (int16_t)(c.g * k / 1000),
                (int16_t)(c.b * k / 1000)};
 }
+
+// Whole-colour form of the tint correction, for the few paths that quantise
+// without dithering -- low battery mode's flat fills, and the stars, which
+// have a quantiser of their own so that they never fall to black.
+#if defined(PBL_PLATFORM_EMERY)
+static Col tint_col(Col c) {
+  if (s_tint <= 0) return c;
+  return (Col){(int16_t)(c.r * TINT_R[s_tint] / 1000),
+               (int16_t)(c.g * TINT_G[s_tint] / 1000),
+               (int16_t)(c.b * TINT_B[s_tint] / 1000)};
+}
+#else
+#define tint_col(c) (c)
+#endif
 
 // --- Sand palettes ---
 // Ergs differ enormously in colour, so the location picker chooses one of
@@ -828,7 +875,7 @@ static void draw_sand(GContext *ctx, int W, int H, int min_ridge, int avg_ridge,
     // Midpoint of the sand palette for a washed-out look.
     Col flat_sand = col_lerp(p->sand_dk, p->sand_lt, 600);
     for (int py = min_ridge; py < H; py++) {
-      Col fs = col_scrim(flat_sand, py);
+      Col fs = tint_col(col_scrim(flat_sand, py));
 #if defined(PBL_COLOR)
       GColor sand_gc = GColorFromRGB(dq(fs.r, 0), dq(fs.g, 0), dq(fs.b, 0));
 #else
@@ -1088,12 +1135,12 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   if (low_batt) {
     // Flat sky: single colour, no gradient, no dithering.
     // Use the midpoint of the sky gradient.
-    Col flat_sky = col_lerp(pal.sky_top, pal.sky_bot, 500);
+    Col flat_sky = tint_col(col_lerp(pal.sky_top, pal.sky_bot, 500));
     int scrim_end = s_scrim_bot + s_scrim_fade;
     if (scrim_end > max_ridge) scrim_end = max_ridge;
     // Rows under the scrim still need a per-row colour; the rest is one fill.
     for (int py = 0; py < scrim_end; py++) {
-      Col s = col_scrim(flat_sky, py);
+      Col s = tint_col(col_scrim(flat_sky, py));
 #if defined(PBL_COLOR)
       graphics_context_set_fill_color(ctx,
         GColorFromRGB(dq(s.r, 0), dq(s.g, 0), dq(s.b, 0)));
@@ -1284,7 +1331,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
         int flicker = 850 + (int)(((th * 2654435761u) >> 24) % 150);
         int32_t vis = star_vis * (520 + (int32_t)s_star_mag[i] * 480 / 255)
                     / 1000;
-        Col sc = col_scrim(STARCOL[s_star_type[i]], sy);
+        Col sc = tint_col(col_scrim(STARCOL[s_star_type[i]], sy));
 #if defined(PBL_COLOR)
         int sr = clamp32(sc.r * vis / 1000 * flicker / 1000, 0, 255);
         int sg = clamp32(sc.g * vis / 1000 * flicker / 1000, 0, 255);
@@ -1498,6 +1545,11 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
     s_sand = clamp32(sand_tuple->value->int32, 0, SAND_VARIANTS - 1);
     persist_write_int(PERSIST_KEY_SAND, s_sand);
   }
+  Tuple *tint_tuple = dict_find(iter, MESSAGE_KEY_TINT);
+  if (tint_tuple) {
+    s_tint = clamp32(tint_tuple->value->int32, 0, TINT_LEVELS - 1);
+    persist_write_int(PERSIST_KEY_TINT, s_tint);
+  }
   layer_mark_dirty(s_canvas);
 }
 
@@ -1527,6 +1579,10 @@ static void init(void) {
   if (persist_exists(PERSIST_KEY_SAND)) {
     s_sand = persist_read_int(PERSIST_KEY_SAND);
     if (s_sand < 0 || s_sand >= SAND_VARIANTS) s_sand = DEFAULT_SAND;
+  }
+  if (persist_exists(PERSIST_KEY_TINT)) {
+    s_tint = persist_read_int(PERSIST_KEY_TINT);
+    if (s_tint < 0 || s_tint >= TINT_LEVELS) s_tint = DEFAULT_TINT;
   }
   update_lon_correction();
 

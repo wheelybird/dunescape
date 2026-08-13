@@ -23,6 +23,10 @@ Pebble.addEventListener('ready', function() {
   if (sand !== null) {
     msg.SAND = parseInt(sand, 10);
   }
+  var tint = localStorage.getItem('tint');
+  if (tint !== null) {
+    msg.TINT = parseInt(tint, 10);
+  }
   if (Object.keys(msg).length > 0) {
     Pebble.sendAppMessage(msg);
   }
@@ -49,9 +53,19 @@ Pebble.addEventListener('showConfiguration', function() {
   if (currentWind === null) currentWind = '2';
   var currentSand = localStorage.getItem('sand');
   if (currentSand === null) currentSand = '0';
+  var currentTint = localStorage.getItem('tint');
+  if (currentTint === null) currentTint = '0';
+  // The blue cast is a Time 2 panel trait, so the correction is only offered
+  // there. Older firmware may not have getActiveWatchInfo at all.
+  var isEmery = false;
+  try {
+    isEmery = (Pebble.getActiveWatchInfo().platform === 'emery');
+  } catch (err) {
+    isEmery = false;
+  }
   var url = 'data:text/html,' + encodeURIComponent(
     generateConfigPage(currentLat, currentLon, currentSize, currentWind,
-                       currentSand, dLat, dLon));
+                       currentSand, currentTint, isEmery, dLat, dLon));
   Pebble.openURL(url);
 });
 
@@ -69,11 +83,14 @@ Pebble.addEventListener('webviewclosed', function(e) {
     var timesize = parseInt(config.timesize, 10);
     var wind = parseInt(config.wind, 10);
     var sand = parseInt(config.sand, 10);
+    var tint = parseInt(config.tint, 10);
     if (isNaN(lat)) lat = 25;
     if (isNaN(lon)) lon = -6;
     if (isNaN(timesize)) timesize = 1;
     if (isNaN(wind)) wind = 2;
     if (isNaN(sand)) sand = 0;
+    // Absent on every platform but emery, where the page omits the control.
+    if (isNaN(tint)) tint = parseInt(localStorage.getItem('tint') || '0', 10);
     if (lat < -90) lat = -90;
     if (lat > 90) lat = 90;
     if (lon < -180) lon = -180;
@@ -84,19 +101,22 @@ Pebble.addEventListener('webviewclosed', function(e) {
     if (wind > 4) wind = 4;
     if (sand < 0) sand = 0;
     if (sand > 3) sand = 3;
+    if (tint < 0) tint = 0;
+    if (tint > 4) tint = 4;
     localStorage.setItem('lat', lat.toString());
     localStorage.setItem('lon', lon.toString());
     localStorage.setItem('timesize', timesize.toString());
     localStorage.setItem('wind', wind.toString());
     localStorage.setItem('sand', sand.toString());
+    localStorage.setItem('tint', tint.toString());
 
     Pebble.sendAppMessage({
       'LAT': lat, 'LON': lon, 'TIMESIZE': timesize, 'WIND': wind,
-      'SAND': sand
+      'SAND': sand, 'TINT': tint
     }, function() {
       console.log('Config sent: lat=' + lat + ' lon=' + lon
                   + ' timesize=' + timesize + ' wind=' + wind
-                  + ' sand=' + sand);
+                  + ' sand=' + sand + ' tint=' + tint);
     }, function(err) {
       console.log('Config send failed: ' + JSON.stringify(err));
     });
@@ -123,6 +143,28 @@ var SANDS = [
   ['2', 'Gypsum white', 'White Sands and the Taklamakan'],
   ['3', 'Atacama stone', 'also the Tengger']
 ];
+
+// Pebble Time 2 only. Its panel's white point sits well to the blue of the
+// original Time's, which drains the warmth out of sunrise and sunset; these
+// steps pull the blue channel back down by increasing amounts.
+var TINTS = [
+  ['0', 'Off', 'colours as designed'],
+  ['1', 'Slight', 'takes the chill off'],
+  ['2', 'Medium', 'a good place to start'],
+  ['3', 'Strong', 'clearly warm'],
+  ['4', 'Maximum', 'for the bluest panels']
+];
+
+function tintOptions(currentTint) {
+  var out = [];
+  for (var i = 0; i < TINTS.length; i++) {
+    var t = TINTS[i];
+    out.push('<option value="' + t[0] + '"'
+      + (t[0] === currentTint ? ' selected' : '') + '>'
+      + t[1] + ' \u2014 ' + t[2] + '</option>');
+  }
+  return out.join('');
+}
 
 function sandOptions(currentSand) {
   var out = [];
@@ -154,7 +196,7 @@ function sizeBtn(value, label, currentSize) {
 }
 
 function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
-                            currentSand, dLat, dLon) {
+                            currentSand, currentTint, isEmery, dLat, dLon) {
   var hasDetected = (dLat !== '' && dLon !== '');
   var locateBtn = hasDetected
     ? '<button class="locate" onclick="useDetected()">'
@@ -164,6 +206,31 @@ function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
     ? '<div class="note">Sets the coordinates below to where you are now.</div>'
     : '<div class="note">Your location is detected when the watchface '
       + 'starts. Try closing and reopening these settings.</div>';
+
+  // Only the Pebble Time 2 gets the screen section; on every other watch the
+  // control is left out of the page entirely rather than shown greyed out.
+  var screenSection = !isEmery ? '' : [
+    '<section>',
+    '<h2>Screen</h2>',
+    '<div class="field">',
+    '<label>Blue tint correction</label>',
+    '<select id="tint">',
+    tintOptions(currentTint),
+    '</select>',
+    '<div class="note">The Time 2’s screen is bluer than the original ',
+    'Pebble Time’s, which can leave the desert looking grey and cold ',
+    'where it should look warm. This warms the whole scene back up to ',
+    'compensate. How blue the screen is varies from watch to watch, so try ',
+    'the settings around sunrise or sunset — when the colours matter ',
+    'most — and keep whichever looks right on yours.</div>',
+    '<div class="note">The backlight makes the tint stronger. If it bothers ',
+    'you, your watch’s own backlight colour setting will take some of it ',
+    'out: try a warm white, around R 255, G 205, B 140, and adjust the blue ',
+    'down further from there.</div>',
+    '</div>',
+    '</section>',
+    ''
+  ].join('\n');
 
   return [
     '<!DOCTYPE html><html><head>',
@@ -241,6 +308,7 @@ function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
     '</div>',
     '</section>',
     '',
+    screenSection,
     '<section>',
     '<h2>Location</h2>',
     '<div class="note" style="margin:0 0 12px">The sun and moon follow the ',
@@ -342,8 +410,10 @@ function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
     '  var lon=document.getElementById("lon").value;',
     '  var wind=document.getElementById("wind").value;',
     '  var sand=document.getElementById("sand").value;',
+    '  var t=document.getElementById("tint");',
+    '  var tint=t?t.value:"";',
     '  var result=JSON.stringify({lat:lat,lon:lon,timesize:timesize,',
-    '                             wind:wind,sand:sand});',
+    '                             wind:wind,sand:sand,tint:tint});',
     '  window.location.href="pebblejs://close#"+encodeURIComponent(result);',
     '}',
     '</script></body></html>'
