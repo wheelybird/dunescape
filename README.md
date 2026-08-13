@@ -2,7 +2,16 @@
 
 An animated desert watchface for Pebble smartwatches. Dunescape renders a living desert landscape that follows the real solar and lunar cycles, transitioning through sunrise, midday, sunset, and moonlit night throughout the day.
 
-![Dunescape day cycle](preview_basalt.gif)
+A full day, midnight to midnight in half-hour steps: the real sunrise, the sun
+tracking across the sky, sunset, and a moonlit night.
+
+| Pebble Time | Pebble 2 | Pebble Time Round | Pebble Time 2 |
+|:-:|:-:|:-:|:-:|
+| ![Pebble Time](preview_basalt.gif) | ![Pebble 2](preview_diorite.gif) | ![Pebble Time Round](preview_chalk.gif) | ![Pebble Time 2](preview_emery.gif) |
+
+The Pebble Time 2 frames are captured with the blue tint correction turned off.
+That correction exists to cancel the tint of the Time 2's own screen, so on any
+other display it would only look too warm.
 
 ## Features
 
