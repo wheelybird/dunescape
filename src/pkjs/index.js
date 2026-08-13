@@ -54,7 +54,7 @@ Pebble.addEventListener('showConfiguration', function() {
   var currentSand = localStorage.getItem('sand');
   if (currentSand === null) currentSand = '0';
   var currentTint = localStorage.getItem('tint');
-  if (currentTint === null) currentTint = '5';
+  if (currentTint === null) currentTint = '4';
   // The blue cast is a Time 2 panel trait, so the correction is only offered
   // there. Older firmware may not have getActiveWatchInfo at all.
   var isEmery = false;
@@ -90,7 +90,7 @@ Pebble.addEventListener('webviewclosed', function(e) {
     if (isNaN(wind)) wind = 2;
     if (isNaN(sand)) sand = 0;
     // Absent on every platform but emery, where the page omits the control.
-    if (isNaN(tint)) tint = parseInt(localStorage.getItem('tint') || '5', 10);
+    if (isNaN(tint)) tint = parseInt(localStorage.getItem('tint') || '4', 10);
     if (lat < -90) lat = -90;
     if (lat > 90) lat = 90;
     if (lon < -180) lon = -180;
@@ -154,8 +154,8 @@ var TINTS = [
   ['1', 'Barely', 'takes the chill off'],
   ['2', 'Slight', ''],
   ['3', 'Medium', ''],
-  ['4', 'Strong', ''],
-  ['5', 'Very strong', 'the default; matches an original Pebble Time'],
+  ['4', 'Strong', 'the default; matches an original Pebble Time'],
+  ['5', 'Very strong', ''],
   ['6', 'Maximum', 'for screens bluer still']
 ];
 

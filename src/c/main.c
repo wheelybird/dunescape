@@ -26,7 +26,7 @@
 #define DEFAULT_TIMESIZE 1 // 0 = small, 1 = medium, 2 = large
 #define DEFAULT_WIND 2     // see WIND_SCALE below
 #define DEFAULT_SAND 0     // Sahara gold; see SAND_PAL
-#define DEFAULT_TINT 5     // emery only; see TINT_R/G/B
+#define DEFAULT_TINT 4     // emery only; see TINT_R/G/B
 #define PERSIST_KEY_LAT 0
 #define PERSIST_KEY_LON 1
 #define PERSIST_KEY_TIMESIZE 2
