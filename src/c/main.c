@@ -1620,7 +1620,12 @@ static void init(void) {
   // AppMessage for config page
   app_message_register_inbox_received(inbox_received_handler);
   app_message_register_inbox_dropped(inbox_dropped_handler);
-  app_message_open(64, 64);
+  // The config page sends every setting in one message. Each int32 tuple
+  // costs eleven bytes on the wire, so the six of them come to about 67 --
+  // over the 64 this used to ask for, which was sized when there were four.
+  // A dropped config message is silent apart from a log line, so this had
+  // room to go wrong quietly. 256 leaves space for settings still to come.
+  app_message_open(256, 64);
 
   time_t now = time(NULL);
   struct tm *t = localtime(&now);
