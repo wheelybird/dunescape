@@ -1,32 +1,114 @@
 # Release Notes
 
-## v1.3
+## v1.2
 
-### Clock sizes, and a clipping bug at midnight
+### A bigger, bolder clock
 
-The widest time is 00:00, not 23:59. Oswald's digits are not tabular -- a
-zero is 33px where a one is 23px at a 60px face -- so 00:00 runs about 5%
-wider than the string the sizes had been checked against. Against the real
-worst case, the large clock was being clipped on Pebble Time Round, Pebble
-Time 2 and Pebble Round 2. Only at midnight, which is why no screenshot
-ever caught it.
+The time was previously drawn in Bitham 42 Light, a thin face at a fixed
+size. On the higher-resolution displays that left the clock small relative
+to the screen, and the light weight gave up most of its contrast on the
+real e-paper panel, which is far less vivid than the emulators suggest.
 
-Every size on every platform is now solved against 00:00 including its 2px
-outline, and on the round watches against the chord width at the top of the
-digits rather than the full diameter. The tightest fit left is 6px.
+The clock is now set in Oswald Bold, embedded as a resource and subset to
+just the digits and the colon so it costs only a few KB. Each platform gets
+three sizes tuned to its display -- on Pebble Time 2 that is 42, 57 and
+76px against a fixed 42px before, and in a far heavier face at any of them.
 
-Small and medium are smaller across the board, and Pebble Round 2's ladder
-is rebalanced -- its small and medium were barely distinguishable and its
-large was overlarge -- with the whole block moved higher up the face.
+Every size is solved against 00:00, which is the widest time rather than
+23:59: Oswald's digits are not tabular, a zero being 33px where a one is
+23px at a 60px face, so 00:00 runs about 5% wider than the string sizes are
+usually checked against. The solve includes the 2px outline, and on the
+round watches it uses the chord width at the top of the digits rather than
+the full diameter. The tightest fit left is 6px.
 
 On the 144px watches the date drops to a smaller face at the two smaller
 clock sizes, where a 21px date alongside a 30px clock competed with it
 rather than sitting under it.
 
-### Pebble 2 Duo
+### Time size setting
 
-Added Flint as a build target. The SDK has supported it all along but it had
-never been listed, so it was never built.
+A **Time size** control on the settings page picks small, medium or large.
+Medium is the default. The choice is stored on the watch, so it survives a
+restart even before the phone reconnects.
+
+### Dune shadows
+
+The dunes are now a lit surface rather than a flat wash with a ripple
+painted over it.
+
+Previously there was nothing for the sun to light. The landscape was a
+single silhouette line with one height per screen column, and everything
+below it was tinted by distance. What the code called a shadow was a fixed
+sine ripple across the screen whose phase was offset by the sun's
+horizontal position, so the dark band did not fall where the sun could not
+reach -- it just slid sideways as the sun moved, which is why the shadow
+always sat near the sun rather than opposite it.
+
+The sand is now the near flank of the dune whose crest is the skyline,
+built as an extrusion of that crest rather than as a pattern laid
+underneath it. For a given column the surface is a function of one thing:
+how far below that column's own crest a pixel sits. So the flank tilts with
+the crest and the tilt fades as the slope flattens, which is what makes one
+side of a dune lit and the other shadowed. Over it sit broad swells running
+down the fall line.
+
+There are deliberately no sand ripples. Real crenellations form on the
+shallow slopes of a dune and are a fine detail; at the distance this
+landscape is drawn from they fall below the pixel pitch, and drawing them
+anyway turns the flank into rock strata.
+
+Lighting dots the surface normal against a sun direction built from the
+same altitude and hour angle that place the sun on screen, so the shading
+and the visible sun always agree. Lit and shaded faces swing round through
+the day, and the shadows are longest when the sun is low.
+
+After sunset the moon takes over as the light source, on the same path half
+a turn away. Its strength follows the square of the illuminated fraction
+rather than the fraction itself, because moonlight is markedly non-linear
+in phase -- a half moon gives nowhere near half the light of a full one. So
+a crescent leaves the dunes flat and nearly unlit, while a full moon is
+bright enough to cast the dunes into proper relief, which is what a full
+moon in the Sahara actually does.
+
+Contrast is much wider too. The lit and shaded ends of the sand palette
+were close enough together that, once quantised to the four levels per
+channel the display actually has, they collapsed to a single step and
+sometimes to none at all. They are now two to three steps apart.
+
+None of this costs more to draw. The flank profile and the ripple spacing
+are small tables rebuilt once a frame, and the inner loop is two table
+lookups and a handful of multiplies with no trigonometry at all -- the two
+separate sand renderers, one of which existed only to avoid per-pixel trig,
+are now a single path.
+
+### Sun and moon over the clock
+
+With a larger clock the sun and moon spent most of their arc hidden behind
+the digits. They are now drawn over the top of the text, ringed in the
+shadow colour so they do not merge into the cream of a digit. The rim is
+what makes this work on the black-and-white watches too, where there is no
+colour difference to rely on.
+
+The discs go in front rather than the digits being cut out of them: the
+discs are smaller than the thickest strokes of the clock face, so cutting
+the digits out leaves the sun as a dark blob whenever it lands mid-stroke.
+
+The ring goes only where the disc and the text actually meet. Drawn all the
+way round whenever a disc was merely near the text, it put a heavy black
+circle tracking across the sky with nothing to be separated from. The scene
+around each disc is recorded just before the text is drawn, so afterwards
+the exact pixels the text touched are known. A disc clear of the clock has
+no ring at all.
+
+A daytime moon is not brought forward over the text either. It is faint
+enough that its colour is mostly sky, so drawing it over a digit punched a
+dark hole through the clock rather than showing a moon. It sits behind,
+which is also closer to how hard it is to pick out in a bright sky.
+
+The daytime sun is a light yellow rather than the near-white it used to
+be. Each colour channel is quantised to one of four levels, and the old
+blue value sat where it dithered between the top two, which came out
+white -- close enough to the cream of the clock to be hard to pick out.
 
 ### The moon is in the right part of the sky
 
@@ -116,149 +198,6 @@ line: the clock covers the upper half of the sky, so a band up there is
 simply behind it, and low is where the Milky Way is at its best in a real
 desert sky anyway.
 
-### Sun and moon outlines
-
-The discs are ringed in the shadow colour where they cross the clock, so
-they do not merge into the cream of a digit. That ring used to be drawn all
-the way round whenever the disc was anywhere near the text, which put a
-heavy black circle tracking across the sky with nothing to be separated
-from.
-
-The scene around each disc is now recorded just before the text is drawn,
-so afterwards the exact pixels the text touched are known and the ring goes
-only where the two actually meet. A disc clear of the clock has no ring at
-all.
-
-A daytime moon is not brought forward over the text either. It is faint
-enough that its colour is mostly sky, so drawing it over a digit punched a
-dark hole through the clock rather than showing a moon. It now sits behind,
-which is also closer to how hard it is to pick out in a bright sky.
-
-### Blue tint correction for the Pebble Time 2
-
-Held side by side with an original Pebble Time on the same scene, the Time
-2's panel is visibly the bluer of the two. The sand that reads as warm gold
-on a Time comes out lavender-grey on a Time 2, and the backlight pushes it
-further still. The pale gypsum palette shows it worst, having the least
-colour of its own to hide behind.
-
-That is a white balance problem, so it gets a white balance answer. A new
-**Blue tint correction** setting scales each channel by the inverse of the
-panel's own gain -- blue down hardest, green a little, red lifted slightly
-so the scene warms rather than merely dims -- and it is applied at the point
-of dithering, so it reaches the sky, the sand, the sun, the glow and the
-stars alike rather than being patched into individual palettes.
-
-This replaces the three hard-coded emery constants v1.2 used to warm the
-sunset sky and sand. Those were a guess baked into the build, and being
-fixed they suited one taste and one panel; the palette is now identical on
-every platform and the warming is the wearer's to set.
-
-Seven steps, from Off to Maximum. Off is the raw palette, which on this
-screen is cold, so the default sits well up the ladder: at the step measured
-against an original Pebble Time held beside it, on the pale gypsum sand,
-which of the four shows the cast worst. It is a setting and not a constant
-because the cast varies from panel to panel and only the wearer can judge
-their own; for the same reason it appears on the settings page for the Time
-2 only. The note beside it suggests a warm white for the watch's own
-backlight colour, which is where the rest of the cast comes from.
-
-### Notes
-
-The moon's declination comes from its ecliptic longitude, roughly the sun's
-plus the elongation. That ignores the moon's five degree orbital
-inclination, which is worth a couple of pixels of disc position at this
-scale.
-
-## v1.2
-
-### A bigger, bolder clock
-
-The time was previously drawn in Bitham 42 Light, a thin face at a fixed
-size. On the higher-resolution displays that left the clock small relative
-to the screen, and the light weight gave up most of its contrast on the
-real e-paper panel, which is far less vivid than the emulators suggest.
-
-The clock is now set in Oswald Bold, embedded as a resource and subset to
-just the digits and the colon so it costs only a few KB. Each platform gets
-three sizes tuned to its display -- on Pebble Time 2 that is 56, 68 and
-80px against the old 42px -- chosen so that "23:59" always clears the
-display width, and on the round watches the chord across the top of the
-digits rather than the full diameter.
-
-### Time size setting
-
-A **Time size** control on the settings page picks small, medium or large.
-Medium is the default. The choice is stored on the watch, so it survives a
-restart even before the phone reconnects.
-
-### Sun and moon in front of the clock
-
-With a larger clock the sun and moon spent most of their arc hidden behind
-the digits. They are now drawn over the top of the text, ringed in the
-shadow colour so they do not merge into the cream of a digit. The rim is
-what makes this work on the black-and-white watches too, where there is no
-colour difference to rely on.
-
-The discs go in front rather than the digits being cut out of them: the
-discs are smaller than the thickest strokes of the clock face, so cutting
-the digits out leaves the sun as a dark blob whenever it lands mid-stroke.
-
-The daytime sun is a light yellow rather than the near-white it used to
-be. Each colour channel is quantised to one of four levels, and the old
-blue value sat where it dithered between the top two, which came out
-white -- close enough to the cream of the clock to be hard to pick out.
-
-### Dune shadows
-
-The dunes are now a lit surface rather than a flat wash with a ripple
-painted over it.
-
-Previously there was nothing for the sun to light. The landscape was a
-single silhouette line with one height per screen column, and everything
-below it was tinted by distance. What the code called a shadow was a fixed
-sine ripple across the screen whose phase was offset by the sun's
-horizontal position, so the dark band did not fall where the sun could not
-reach -- it just slid sideways as the sun moved, which is why the shadow
-always sat near the sun rather than opposite it.
-
-The sand is now the near flank of the dune whose crest is the skyline,
-built as an extrusion of that crest rather than as a pattern laid
-underneath it. For a given column the surface is a function of one thing:
-how far below that column's own crest a pixel sits. So the flank tilts with
-the crest and the tilt fades as the slope flattens, which is what makes one
-side of a dune lit and the other shadowed. Over it sit broad swells running
-down the fall line.
-
-There are deliberately no sand ripples. Real crenellations form on the
-shallow slopes of a dune and are a fine detail; at the distance this
-landscape is drawn from they fall below the pixel pitch, and drawing them
-anyway turns the flank into rock strata.
-
-Lighting dots the surface normal against a sun direction built from the
-same altitude and hour angle that place the sun on screen, so the shading
-and the visible sun always agree. Lit and shaded faces swing round through
-the day, and the shadows are longest when the sun is low.
-
-After sunset the moon takes over as the light source, on the same path half
-a turn away. Its strength follows the square of the illuminated fraction
-rather than the fraction itself, because moonlight is markedly non-linear
-in phase -- a half moon gives nowhere near half the light of a full one. So
-a crescent leaves the dunes flat and nearly unlit, while a full moon is
-bright enough to cast the dunes into proper relief, which is what a full
-moon in the Sahara actually does.
-
-Contrast is much wider too. The lit and shaded ends of the sand palette
-were close enough together that, once quantised to the four levels per
-channel the display actually has, they collapsed to a single step and
-sometimes to none at all. They are now two to three steps apart.
-
-None of this costs more to draw. The flank profile and the ripple spacing
-are small tables rebuilt once a frame, and the inner loop is two table
-lookups and a handful of multiplies with no trigonometry at all -- the two
-separate sand renderers, one of which existed only to avoid per-pixel trig,
-are now a single path.
-
 ### Wind speed
 
 The dunes drift and change shape over time, and how fast they do it is now
@@ -288,6 +227,36 @@ watchface was loaded, so their shape carries over instead of snapping back
 to the start every time you come back from another app. Without that the
 slower settings would have spent most of their time undoing themselves.
 
+### Blue tint correction for the Pebble Time 2
+
+Held side by side with an original Pebble Time on the same scene, the Time
+2's panel is visibly the bluer of the two. The sand that reads as warm gold
+on a Time comes out lavender-grey on a Time 2, and the backlight pushes it
+further still. The pale gypsum palette shows it worst, having the least
+colour of its own to hide behind.
+
+That is a white balance problem, so it gets a white balance answer. A new
+**Blue tint correction** setting scales each channel by the inverse of the
+panel's own gain -- blue down hardest, green a little, red lifted slightly
+so the scene warms rather than merely dims -- and it is applied at the point
+of dithering, so it reaches the sky, the sand, the sun, the glow and the
+stars alike rather than being patched into individual palettes.
+
+The alternative was tried first and dropped: three constants forked for
+emery, warming the sunset sky and sand and leaning harder on the horizon
+glow. Baked into the build, they suited one panel and one taste. The
+palette is now identical on every platform and the warming is the wearer's
+to set.
+
+Seven steps, from Off to Maximum. Off is the raw palette, which on this
+screen is cold, so the default sits well up the ladder: at the step measured
+against an original Pebble Time held beside it, on the pale gypsum sand,
+which of the four shows the cast worst. It is a setting and not a constant
+because the cast varies from panel to panel and only the wearer can judge
+their own; for the same reason it appears on the settings page for the Time
+2 only. The note beside it suggests a warm white for the watch's own
+backlight colour, which is where the rest of the cast comes from.
+
 ### Readability against a bright sky
 
 - The sky and dunes are now darkened behind the clock and date, at full
@@ -305,6 +274,18 @@ slower settings would have spent most of their time undoing themselves.
 - In 12-hour mode, AM/PM now sits right-aligned on the date row. It
   previously sat at a hard-coded offset beside the time, which no longer
   fits at these sizes.
+
+### Pebble 2 Duo
+
+Added Flint as a build target. The SDK has supported it all along but it had
+never been listed, so it was never built.
+
+### Notes
+
+The moon's declination comes from its ecliptic longitude, roughly the sun's
+plus the elongation. That ignores the moon's five degree orbital
+inclination, which is worth a couple of pixels of disc position at this
+scale.
 
 ## v1.1
 
