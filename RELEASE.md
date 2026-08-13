@@ -280,6 +280,22 @@ backlight colour, which is where the rest of the cast comes from.
 Added Flint as a build target. The SDK has supported it all along but it had
 never been listed, so it was never built.
 
+### Stack headroom
+
+The app runs on a small fixed stack, and this release asks a lot more of it
+than v1.1 did: bigger fonts, two discs, a lit surface. An overflow during
+drawing crashed the watchface outright on Pebble Time and Pebble Time Round,
+which is why the sand renderer was moved out of the drawing function -- a
+function's locals sit on the stack for as long as it runs, including while it
+is calling something else.
+
+The scene calculation is now split out for the same reason. Working out where
+the sun and moon are takes a couple of dozen intermediates, and while those
+lived in the drawing function they stayed on the stack through everything
+below, including the text rendering, which is the stack-hungriest thing the
+app calls. Splitting it takes the drawing function's frame from 360 bytes to
+208 and puts all of that back as headroom under the text.
+
 ### Notes
 
 The moon's declination comes from its ecliptic longitude, roughly the sun's

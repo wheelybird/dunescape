@@ -999,32 +999,22 @@ static void load_time_font(void) {
     resource_get_handle(ids[clamp32(s_time_size, 0, 2)]));
 }
 
-// --- Render ---
-static void canvas_update(Layer *layer, GContext *ctx) {
-  GRect bounds = layer_get_bounds(layer);
-  int W = bounds.size.w;
-  int H = bounds.size.h;
+// Where the sun and moon are, and which way the light runs. Split out of
+// canvas_update and kept from inlining on purpose. It is the deepest call
+// chain in the app that matters here, not the tidiness: this block needs a
+// couple of dozen intermediates, and while they sat in canvas_update they
+// stayed on its frame for the whole of the drawing below, including the
+// text rendering, which is the stack-hungriest thing the app calls. Only
+// the ten values below outlive the calculation, so only those are kept.
+typedef struct {
+  int32_t alt, moon_alt, sx_w, moon_x_w, phase_md;
+  int32_t moon_over, l_up, l_x, l_z, relief;
+} Scene;
+static Scene sc;
+static Pal pal;
 
-  if (W > MAX_W) W = MAX_W;
-
-#if DEBUG_FAST_FORWARD
-  int minute = s_sim_minute % 1440;
-#else
-  int minute = s_day_minute;
-#endif
-
-  // Text block layout. Computed up front because the scene below is drawn
-  // with a scrim keyed to where the text lands.
-  int tsz = clamp32(s_time_size, 0, 2);
-  int time_h = TIME_FONT_H[tsz];
-  int time_top = TIME_FONT_TOP[tsz];
-  int date_h = DATE_HT[tsz];
-  int date_top = time_top + time_h + DATE_GAP;
-  int band_top = time_top - 2;
-  int band_bot = date_top + date_h + 2;
-  s_scrim_bot = date_top + date_h / 2;
-  s_scrim_fade = H / SCRIM_FADE_DIV;   // provisional; retuned to the horizon
-
+__attribute__((noinline))
+static void compute_scene(int W, int H, int minute) {
   int32_t ha = sun_hour_angle(minute);
   int32_t alt = body_altitude(ha, sun_declination(s_day_of_year));
   int32_t sx_w = body_x_world(ha);
@@ -1043,7 +1033,6 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   int32_t moon_ha = ha - elong;
   int32_t moon_alt = body_altitude(moon_ha, moon_declination(s_day_of_year, elong));
   int32_t moon_x_w = body_x_world(moon_ha);
-  static Pal pal;
   pal = get_pal(alt);
   compute_ridge(W, H);
 
@@ -1082,6 +1071,41 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   int32_t relief = DUNE_RELIEF * (sun_k + moon_k * 780 / 1000) / 1000;
   if (relief > DUNE_RELIEF) relief = DUNE_RELIEF;
 
+  sc.alt = alt;             sc.moon_alt = moon_alt;
+  sc.sx_w = sx_w;           sc.moon_x_w = moon_x_w;
+  sc.phase_md = phase_md;   sc.moon_over = moon_over;
+  sc.l_up = l_up;           sc.l_x = l_x;
+  sc.l_z = l_z;             sc.relief = relief;
+}
+
+// --- Render ---
+static void canvas_update(Layer *layer, GContext *ctx) {
+  GRect bounds = layer_get_bounds(layer);
+  int W = bounds.size.w;
+  int H = bounds.size.h;
+
+  if (W > MAX_W) W = MAX_W;
+
+#if DEBUG_FAST_FORWARD
+  int minute = s_sim_minute % 1440;
+#else
+  int minute = s_day_minute;
+#endif
+
+  // Text block layout. Computed up front because the scene below is drawn
+  // with a scrim keyed to where the text lands.
+  int tsz = clamp32(s_time_size, 0, 2);
+  int time_h = TIME_FONT_H[tsz];
+  int time_top = TIME_FONT_TOP[tsz];
+  int date_h = DATE_HT[tsz];
+  int date_top = time_top + time_h + DATE_GAP;
+  int band_top = time_top - 2;
+  int band_bot = date_top + date_h + 2;
+  s_scrim_bot = date_top + date_h / 2;
+  s_scrim_fade = H / SCRIM_FADE_DIV;   // provisional; retuned to the horizon
+
+  compute_scene(W, H, minute);
+
   // Low battery indicator: when battery <= 20%, render the scene in flat
   // colours with no dithering -- solid sky and solid dunes, as if the
   // landscape is losing power. Also much cheaper to render.
@@ -1116,16 +1140,16 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   int32_t glow_strength = 0;
   Col glow_col = {0, 0, 0};
   {
-    int32_t abs_alt = (alt < 0) ? -alt : alt;
+    int32_t abs_alt = (sc.alt < 0) ? -sc.alt : sc.alt;
     if (abs_alt < 8000) {
       glow_strength = clamp32((8000 - abs_alt) * 1000 / 8000, 0, 1000);
-      if (alt < 0)
+      if (sc.alt < 0)
         glow_col = (Col){255, 80, 30};
-      else if (alt < 3000) {
-        int32_t f = alt * 1000 / 3000;
+      else if (sc.alt < 3000) {
+        int32_t f = sc.alt * 1000 / 3000;
         glow_col = col_lerp((Col){255, 90, 40}, (Col){255, 180, 80}, f);
       } else {
-        int32_t f = (alt - 3000) * 1000 / 5000;
+        int32_t f = (sc.alt - 3000) * 1000 / 5000;
         glow_col = col_lerp((Col){255, 180, 80}, (Col){200, 190, 150}, f);
       }
     }
@@ -1200,9 +1224,9 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   static Disc sun_disc;
   bool has_sun = false;
 #if FEAT_SUN_DISC
-  if (alt > -3000) {
-    int sun_sx = disc_screen_x(sx_w, W);
-    int sun_sy = disc_screen_y(alt, avg_ridge, H);
+  if (sc.alt > -3000) {
+    int sun_sx = disc_screen_x(sc.sx_w, W);
+    int sun_sy = disc_screen_y(sc.alt, avg_ridge, H);
     int rad = DISC_RADIUS_BASE + W / 80;
 
     int ridge_at_sun = (sun_sx >= 0 && sun_sx < W) ? s_ridge[sun_sx] : avg_ridge;
@@ -1212,23 +1236,23 @@ static void canvas_update(Layer *layer, GContext *ctx) {
       // Holding it in the 55 band (roughly 70-90 before dithering) is what
       // makes a light yellow rather than a cream.
       Col sun_col;
-      if (alt > 10000)
+      if (sc.alt > 10000)
         sun_col = (Col){255, 250, 88};
-      else if (alt > 3000) {
-        int32_t f = (alt - 3000) * 1000 / 7000;
+      else if (sc.alt > 3000) {
+        int32_t f = (sc.alt - 3000) * 1000 / 7000;
         sun_col = col_lerp((Col){255, 215, 84}, (Col){255, 250, 88}, f);
-      } else if (alt > 0) {
-        int32_t f = alt * 1000 / 3000;
+      } else if (sc.alt > 0) {
+        int32_t f = sc.alt * 1000 / 3000;
         sun_col = col_lerp((Col){255, 180, 80}, (Col){255, 210, 80}, f);
       } else {
-        int32_t f = clamp32((alt + 3000) * 1000 / 3000, 0, 1000);
+        int32_t f = clamp32((sc.alt + 3000) * 1000 / 3000, 0, 1000);
         sun_col = col_lerp((Col){255, 100, 40}, (Col){255, 180, 80}, f);
       }
 
       sun_disc = (Disc){
         .cx = sun_sx, .cy = sun_sy, .rad = rad, .col = sun_col,
-        .alpha = (alt < 2000)
-          ? clamp32((alt + 3000) * 1000 / 5000, 0, 1000) : 1000,
+        .alpha = (sc.alt < 2000)
+          ? clamp32((sc.alt + 3000) * 1000 / 5000, 0, 1000) : 1000,
         .phase_dir = 0, .phase_offset = 0,
         .sky_top = pal.sky_top, .sky_bot = pal.sky_bot
       };
@@ -1246,9 +1270,9 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   // down. Those are not the same thing: a gibbous moon is often in the
   // afternoon sky, and there are nights with no moon at all.
   {
-    if (moon_alt > -3000) {
-      int moon_sx = disc_screen_x(moon_x_w, W);
-      int moon_sy = disc_screen_y(moon_alt, avg_ridge, H);
+    if (sc.moon_alt > -3000) {
+      int moon_sx = disc_screen_x(sc.moon_x_w, W);
+      int moon_sy = disc_screen_y(sc.moon_alt, avg_ridge, H);
       int rad = DISC_RADIUS_BASE + W / 100;
 
       int ridge_at_moon = (moon_sx >= 0 && moon_sx < W) ? s_ridge[moon_sx] : avg_ridge;
@@ -1260,15 +1284,15 @@ static void canvas_update(Layer *layer, GContext *ctx) {
         // once the sky has drained.
         int32_t base = 250 + s_moon_illum * 450 / 1000;
         int32_t moon_vis;
-        if (alt > 0) {
-          int32_t glare = clamp32(alt * 1000 / 45000, 0, 1000);
+        if (sc.alt > 0) {
+          int32_t glare = clamp32(sc.alt * 1000 / 45000, 0, 1000);
           moon_vis = base * (1000 - glare * 550 / 1000) / 1000;
         } else {
-          int32_t f = clamp32((-alt) * 1000 / 6000, 0, 1000);
+          int32_t f = clamp32((-sc.alt) * 1000 / 6000, 0, 1000);
           moon_vis = base + (1000 - base) * f / 1000;
         }
-        if (moon_alt < 2000)
-          moon_vis = moon_vis * clamp32((moon_alt + 3000) * 1000 / 5000, 0, 1000) / 1000;
+        if (sc.moon_alt < 2000)
+          moon_vis = moon_vis * clamp32((sc.moon_alt + 3000) * 1000 / 5000, 0, 1000) / 1000;
 
         if (moon_vis > 100) {
           moon_disc = (Disc){
@@ -1277,7 +1301,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
             .alpha = moon_vis,
             // Waxing (0..14765): right side lit => phase_dir = -1
             // Waning (14765..29531): left side lit => phase_dir = 1
-            .phase_dir = (phase_md < 14765) ? -1 : 1,
+            .phase_dir = (sc.phase_md < 14765) ? -1 : 1,
             // 0 at full moon (complete disc), rad+1 at new (invisible)
             .phase_offset =
               (int)((int64_t)(1000 - s_moon_illum) * (rad + 1) / 1000),
@@ -1291,8 +1315,8 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   }
 #endif
 
-  draw_sand(ctx, W, H, min_ridge, avg_ridge, &pal, low_batt, l_up, l_x,
-            l_z, relief);
+  draw_sand(ctx, W, H, min_ridge, avg_ridge, &pal, low_batt, sc.l_up, sc.l_x,
+            sc.l_z, sc.relief);
 
   // --- Ridge outline (B&W only) ---
 #if defined(PBL_BW)
@@ -1314,11 +1338,11 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 #endif
 
   // --- Stars ---
-  int32_t star_vis = (alt < 5000) ? clamp32((5000 - alt) * 1000 / 15000, 0, 1000) : 0;
+  int32_t star_vis = (sc.alt < 5000) ? clamp32((5000 - sc.alt) * 1000 / 15000, 0, 1000) : 0;
   // Moonlight drowns the faint stars first, and only while the moon is
   // actually above the horizon. A cull rather than a dimming: a bright moon
   // does not make every star fainter so much as leave only the strong ones.
-  int32_t moonwash = moon_light() * moon_over / 1000;
+  int32_t moonwash = moon_light() * sc.moon_over / 1000;
   int star_cull = (int)(moonwash * 235 / 1000);
   if (star_vis > 0) {
     int scroll = (int)(s_total_minutes / 4) % W;
@@ -1359,7 +1383,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   // display's luminance range, which is what carries on the real e-paper
   // panel; the dark outline and the scrim do the rest of the work.
 #if defined(PBL_COLOR)
-  Col tc = (alt < -5000) ? (Col){250, 250, 255} : (Col){255, 246, 205};
+  Col tc = (sc.alt < -5000) ? (Col){250, 250, 255} : (Col){255, 246, 205};
   GColor text_col = dgc(tc.r, tc.g, tc.b, 0, 0);
   GColor shadow_col = GColorBlack;
 #else
@@ -1422,7 +1446,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   // its colour is mostly sky, so drawing it over a digit would punch a dark
   // hole through the clock rather than showing a moon. Let the text cover
   // it -- which is also what happens when you look up.
-  if (has_moon && alt < 0)
+  if (has_moon && sc.alt < 0)
     overlay_disc(ctx, &moon_disc, 1, W, H, band_top, band_bot, shadow_col, true);
 
   // --- Bluetooth disconnect indicator ---
