@@ -149,11 +149,19 @@ so the scene warms rather than merely dims -- and it is applied at the point
 of dithering, so it reaches the sky, the sand, the sun, the glow and the
 stars alike rather than being patched into individual palettes.
 
-Five steps, from Off to Maximum. It is a setting and not a constant because
-the cast varies from panel to panel and only the wearer can judge their own;
-for the same reason it appears on the settings page for the Time 2 only. The
-note beside it suggests a warm white for the watch's own backlight colour,
-which is where the rest of the cast comes from.
+This replaces the three hard-coded emery constants v1.2 used to warm the
+sunset sky and sand. Those were a guess baked into the build, and being
+fixed they suited one taste and one panel; the palette is now identical on
+every platform and the warming is the wearer's to set.
+
+Seven steps, from Off to Maximum. Off is the raw palette, which on this
+screen is cold, so the default sits well up the ladder: at the step measured
+against an original Pebble Time held beside it, on the pale gypsum sand,
+which of the four shows the cast worst. It is a setting and not a constant
+because the cast varies from panel to panel and only the wearer can judge
+their own; for the same reason it appears on the settings page for the Time
+2 only. The note beside it suggests a warm white for the watch's own
+backlight colour, which is where the rest of the cast comes from.
 
 ### Notes
 

@@ -26,7 +26,7 @@
 #define DEFAULT_TIMESIZE 1 // 0 = small, 1 = medium, 2 = large
 #define DEFAULT_WIND 2     // see WIND_SCALE below
 #define DEFAULT_SAND 0     // Sahara gold; see SAND_PAL
-#define DEFAULT_TINT 0     // no correction; see TINT_R/G/B
+#define DEFAULT_TINT 5     // emery only; see TINT_R/G/B
 #define PERSIST_KEY_LAT 0
 #define PERSIST_KEY_LON 1
 #define PERSIST_KEY_TIMESIZE 2
@@ -139,21 +139,13 @@ static const uint16_t WIND_SCALE[WIND_LEVELS] = {25, 79, 250, 791, 2500};
 // Gap between the bottom of the time's line box and the top of the date
 #define DATE_GAP 2
 
-// The Pebble Time 2 panel runs cold -- neutral and near-neutral colours read
-// blue on it, which mutes sunrise and sunset badly compared to the emulator
-// or to the older colour Pebbles. Compensate on that platform alone: pull
-// the blue out of the warm end of the sky so it quantises to a clean orange
-// rather than dithering through a washed pink, and lean harder on the
-// horizon glow. Left alone elsewhere, where the palette already reads true.
-#if defined(PBL_PLATFORM_EMERY)
-  #define SUNSET_SKY_BLUE 30
-  #define SAND_WARM       20   // blue pulled out of the sunset sand
-  #define GLOW_BLEND      550
-#else
-  #define SUNSET_SKY_BLUE 60
-  #define SAND_WARM       0
-  #define GLOW_BLEND      400
-#endif
+// These were once forked for emery, to compensate for its cold panel by
+// hand. That is now the blue tint correction's job -- see TINT_R/G/B -- and
+// doing it in one adjustable place beats three fixed ones, so the palette is
+// the same on every platform again and the wearer sets how far it is warmed.
+#define SUNSET_SKY_BLUE 60
+#define SAND_WARM       0
+#define GLOW_BLEND      400
 
 // Scrim: the sky (and sand, where it reaches) is darkened behind the time
 // and date so the text stays legible against a bright midday sky on the
@@ -369,16 +361,24 @@ static uint8_t dq(int val, int dither) {
 // designed. Applied here rather than to the palettes because it has to reach
 // the sky, the sand, the sun, the glow and the stars alike.
 //
-// Emery only, and off by default. The cast varies from panel to panel and only
-// the wearer can judge their own, so this is a setting rather than a constant.
-// The gains are deliberately not symmetric: red is lifted slightly to make up
-// the brightness the other two lose, which is what keeps the corrected scene
-// from simply going dim as well as warm.
-#define TINT_LEVELS 5
+// Emery only. The cast varies from panel to panel and only the wearer can
+// judge their own, so this is a setting rather than a constant, and it is the
+// only warming the platform gets: the palette itself is now identical
+// everywhere. The gains are deliberately not symmetric -- red is lifted
+// slightly to make up the brightness the other two lose, which is what keeps
+// the corrected scene from simply going dim as well as warm.
+//
+// Off is the raw palette, which on a Time 2 is cold. The default is the step
+// that matches an original Pebble Time held beside it, measured on the pale
+// gypsum sand, which shows the cast worst of the four.
+#define TINT_LEVELS 7
 #if defined(PBL_PLATFORM_EMERY)
-static const uint16_t TINT_R[TINT_LEVELS] = {1000, 1015, 1035, 1060, 1090};
-static const uint16_t TINT_G[TINT_LEVELS] = {1000,  975,  950,  920,  885};
-static const uint16_t TINT_B[TINT_LEVELS] = {1000,  880,  770,  660,  540};
+static const uint16_t TINT_R[TINT_LEVELS] =
+  {1000, 1015, 1032, 1051, 1072, 1095, 1120};
+static const uint16_t TINT_G[TINT_LEVELS] =
+  {1000,  978,  955,  930,  903,  874,  843};
+static const uint16_t TINT_B[TINT_LEVELS] =
+  {1000,  890,  780,  670,  560,  450,  340};
 #endif
 
 static GColor dgc(int r, int g, int b, int px, int py) {

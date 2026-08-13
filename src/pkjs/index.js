@@ -54,7 +54,7 @@ Pebble.addEventListener('showConfiguration', function() {
   var currentSand = localStorage.getItem('sand');
   if (currentSand === null) currentSand = '0';
   var currentTint = localStorage.getItem('tint');
-  if (currentTint === null) currentTint = '0';
+  if (currentTint === null) currentTint = '5';
   // The blue cast is a Time 2 panel trait, so the correction is only offered
   // there. Older firmware may not have getActiveWatchInfo at all.
   var isEmery = false;
@@ -90,7 +90,7 @@ Pebble.addEventListener('webviewclosed', function(e) {
     if (isNaN(wind)) wind = 2;
     if (isNaN(sand)) sand = 0;
     // Absent on every platform but emery, where the page omits the control.
-    if (isNaN(tint)) tint = parseInt(localStorage.getItem('tint') || '0', 10);
+    if (isNaN(tint)) tint = parseInt(localStorage.getItem('tint') || '5', 10);
     if (lat < -90) lat = -90;
     if (lat > 90) lat = 90;
     if (lon < -180) lon = -180;
@@ -102,7 +102,7 @@ Pebble.addEventListener('webviewclosed', function(e) {
     if (sand < 0) sand = 0;
     if (sand > 3) sand = 3;
     if (tint < 0) tint = 0;
-    if (tint > 4) tint = 4;
+    if (tint > 6) tint = 6;
     localStorage.setItem('lat', lat.toString());
     localStorage.setItem('lon', lon.toString());
     localStorage.setItem('timesize', timesize.toString());
@@ -146,13 +146,17 @@ var SANDS = [
 
 // Pebble Time 2 only. Its panel's white point sits well to the blue of the
 // original Time's, which drains the warmth out of sunrise and sunset; these
-// steps pull the blue channel back down by increasing amounts.
+// steps pull the blue channel back down by increasing amounts. Off is the raw
+// palette, which on this screen is cold: the default is a long way up the
+// ladder on purpose.
 var TINTS = [
-  ['0', 'Off', 'colours as designed'],
-  ['1', 'Slight', 'takes the chill off'],
-  ['2', 'Medium', 'a good place to start'],
-  ['3', 'Strong', 'clearly warm'],
-  ['4', 'Maximum', 'for the bluest panels']
+  ['0', 'Off', 'no correction at all'],
+  ['1', 'Barely', 'takes the chill off'],
+  ['2', 'Slight', ''],
+  ['3', 'Medium', ''],
+  ['4', 'Strong', ''],
+  ['5', 'Very strong', 'the default; matches an original Pebble Time'],
+  ['6', 'Maximum', 'for screens bluer still']
 ];
 
 function tintOptions(currentTint) {
@@ -161,7 +165,7 @@ function tintOptions(currentTint) {
     var t = TINTS[i];
     out.push('<option value="' + t[0] + '"'
       + (t[0] === currentTint ? ' selected' : '') + '>'
-      + t[1] + ' \u2014 ' + t[2] + '</option>');
+      + t[1] + (t[2] ? ' \u2014 ' + t[2] : '') + '</option>');
   }
   return out.join('');
 }
@@ -218,11 +222,12 @@ function generateConfigPage(currentLat, currentLon, currentSize, currentWind,
     tintOptions(currentTint),
     '</select>',
     '<div class="note">The Time 2’s screen is bluer than the original ',
-    'Pebble Time’s, which can leave the desert looking grey and cold ',
-    'where it should look warm. This warms the whole scene back up to ',
-    'compensate. How blue the screen is varies from watch to watch, so try ',
-    'the settings around sunrise or sunset — when the colours matter ',
-    'most — and keep whichever looks right on yours.</div>',
+    'Pebble Time’s, which leaves the desert looking grey and cold where it ',
+    'should look warm. This warms the whole scene back up to compensate, ',
+    'and comes set to the step that matches an original Pebble Time held ',
+    'beside it. How blue the screen is varies from watch to watch, though, ',
+    'so try the neighbouring settings around sunrise or sunset — when the ',
+    'colours matter most — and keep whichever looks right on yours.</div>',
     '<div class="note">The backlight makes the tint stronger. If it bothers ',
     'you, your watch’s own backlight colour setting will take some of it ',
     'out: try a warm white, around R 255, G 205, B 140, and adjust the blue ',
